@@ -757,9 +757,10 @@
               "{\"type\":\"message_end\",\"messageId\":\"late\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"first line\\nsecond line\"},{\"type\":\"text\",\"text\":\"# Final answer\\n\\n```sh\\nprintf hi\\n```\"}]}}"))
     (should (omacs-transcript-test--contains "Thinking · 2 lines"))
     (should-not (omacs-transcript-test--contains "interim answer\\|old reasoning"))
-    (omacs-toggle-thinking)
-    (should (omacs-transcript-test--contains "first line\nsecond line"))
-    (should-not (invisible-p (omacs-transcript-test--position "first line")))
+    (let ((omacs-show-thinking nil))
+      (omacs-toggle-thinking)
+      (should (omacs-transcript-test--contains "first line\nsecond line"))
+      (should-not (invisible-p (omacs-transcript-test--position "first line"))))
     (let (kill-ring)
       (goto-char (omacs-transcript-test--position "# Final answer"))
       (omacs-copy)
@@ -767,6 +768,103 @@
       (goto-char (omacs-transcript-test--position "printf hi"))
       (omacs-copy)
       (should (equal (car kill-ring) "printf hi\n")))))
+
+(defun omacs-transcript-test--shown-p (text &optional buffer)
+  "Return non-nil if TEXT is visible in BUFFER, the current one by default."
+  (with-current-buffer (or buffer (current-buffer))
+    (omacs-transcript-flush)
+    (save-excursion
+      (goto-char (point-min))
+      (and (search-forward text nil t)
+           (not (invisible-p (match-beginning 0)))))))
+
+(defun omacs-transcript-test--think (session id line)
+  "Stream LINE into the thinking block of the assistant message ID of SESSION."
+  (omacs-session--receive
+   session
+   (json-parse-string
+    (json-serialize
+     `(:type "message_update" :messageId ,id :message (:role "assistant")
+       :assistantMessageEvent
+       (:type "thinking_delta" :contentIndex 0 :delta ,(concat line "\n")))))))
+
+(defun omacs-transcript-test--end-thinking (session id thinking)
+  "End the assistant message ID of SESSION, whose thinking block is THINKING."
+  (omacs-session--receive
+   session
+   (json-parse-string
+    (json-serialize
+     `(:type "message_end" :messageId ,id
+       :message (:role "assistant"
+                 :content [(:type "thinking" :thinking ,thinking)
+                           (:type "text" :text ,(concat "Answer of " id))]))))))
+
+(defun omacs-transcript-test--fold-open-thinking-by-hand ()
+  "Fold each open thinking block of the current buffer with the fold command."
+  (goto-char (point-min))
+  (while (search-forward "▾ Thinking" nil t)
+    (omacs-transcript-toggle-fold)))
+
+(define-derived-mode omacs-transcript-test-child-mode omacs-transcript-mode "Child"
+  "Stand in for the transcript of a sub-agent.")
+
+(ert-deftest omacs-transcript-test-thinking-switch-covers-drawn-streaming-and-later-blocks ()
+  (omacs-transcript-test--with-view (buffer session "selftest-run.jsonl")
+    (let ((omacs-show-thinking nil)
+          (elsewhere (generate-new-buffer " *omacs-test-elsewhere*"))
+          (child (generate-new-buffer " *omacs-test-child*")))
+      (unwind-protect
+          (cl-flet ((switch ()
+                      ;; From a buffer that belongs to no project and no session.
+                      (with-current-buffer elsewhere
+                        (setq default-directory temporary-file-directory)
+                        (omacs-toggle-thinking))))
+            (with-current-buffer child
+              (omacs-transcript-test-child-mode)
+              (omacs-transcript-draw-messages
+               child
+               (list (make-omacs-message
+                      :role "assistant" :turn 1
+                      :data (json-parse-string
+                             "{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"child reasoning\"}]}")))))
+            (omacs-transcript-test--think session "drawn" "drawn reasoning")
+            (omacs-transcript-test--end-thinking session "drawn" "drawn reasoning")
+            (omacs-transcript-test--think session "streaming" "streaming one")
+            (should-not (omacs-transcript-test--shown-p "drawn reasoning"))
+            (should-not (omacs-transcript-test--shown-p "streaming one"))
+            (switch)
+            (should (omacs-transcript-test--shown-p "drawn reasoning"))
+            (should (omacs-transcript-test--shown-p "streaming one"))
+            (should (omacs-transcript-test--shown-p "child reasoning" child))
+            (omacs-transcript-test--think session "streaming" "streaming two")
+            (should (omacs-transcript-test--shown-p "streaming two"))
+            (omacs-transcript-test--end-thinking session "streaming" "streaming one\nstreaming two")
+            (should (omacs-transcript-test--shown-p "streaming two"))
+            (omacs-transcript-test--think session "later" "later one")
+            (should (omacs-transcript-test--shown-p "later one"))
+            (switch)
+            (dolist (text '("drawn reasoning" "streaming two" "later one"))
+              (should-not (omacs-transcript-test--shown-p text)))
+            (should-not (omacs-transcript-test--shown-p "child reasoning" child))
+            (omacs-transcript-test--think session "later" "later two")
+            (should-not (omacs-transcript-test--shown-p "later two"))
+            ;; A block opened by hand does not make the switch fold it back.
+            (goto-char (omacs-transcript-test--position "Thinking · 1 line"))
+            (omacs-transcript-toggle-fold)
+            (should (omacs-transcript-test--shown-p "drawn reasoning"))
+            (should-not (omacs-transcript-test--shown-p "streaming two"))
+            (switch)
+            (dolist (text '("drawn reasoning" "streaming two" "later two"))
+              (should (omacs-transcript-test--shown-p text)))
+            ;; Nor do blocks folded by hand make it open them again.
+            (omacs-transcript-test--fold-open-thinking-by-hand)
+            (should-not (omacs-transcript-test--shown-p "later two"))
+            (switch)
+            (omacs-transcript-test--think session "last" "last one")
+            (should-not (omacs-transcript-test--shown-p "last one"))
+            (should-not (omacs-transcript-test--shown-p "drawn reasoning")))
+        (kill-buffer elsewhere)
+        (kill-buffer child)))))
 
 (ert-deftest omacs-transcript-test-replay-resumes-with-branch-summary ()
   (omacs-transcript-test--with-view (buffer session "sessions-summary-navigation.jsonl")

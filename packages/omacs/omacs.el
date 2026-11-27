@@ -72,7 +72,9 @@
   "Whether to offer to save modified project buffers before sending."
   :type '(choice (const ask) (const nil)))
 (defcustom omacs-show-thinking nil
-  "Whether to show thinking blocks unfolded."
+  "Whether to show thinking blocks unfolded.
+`omacs-toggle-thinking' flips this for the running Emacs, in every
+transcript.  The value set here is the state Emacs starts with."
   :type 'boolean)
 (defcustom omacs-edit-preview-lines 8
   "Number of diff lines shown on a folded edit card."

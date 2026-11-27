@@ -38,8 +38,9 @@
 ;; Composer output goes through `omacs-transcript-note-command' and
 ;; `omacs-transcript-shell-begin' / `omacs-transcript-shell-end'.
 ;; `omacs-transcript-header-functions' extends the session header.
-;; `omacs-refresh', `omacs-toggle-thinking' and
-;; `omacs-transcript-open-last-link' operate on the conversation.
+;; `omacs-refresh' and `omacs-transcript-open-last-link' operate on the
+;; conversation.  `omacs-toggle-thinking' shows or hides the thinking
+;; blocks of every transcript, from any buffer.
 ;;
 ;; `omacs-transcript-next-turn', `omacs-transcript-previous-turn',
 ;; `omacs-transcript-next-card' and `omacs-transcript-previous-card' move
@@ -219,15 +220,26 @@ creation order.  Omitting PRIORITY preserves the old priority or uses zero."
   "Return the boundary before the first footer."
   (- (point-max) omacs-transcript--footer-length))
 
+(defconst omacs-transcript--fold-break "\n"
+  "Line break a hidden card body shows for the newline it takes along.")
+
+(defun omacs-transcript--fold-offset (overlay beg end)
+  "Return 1 if OVERLAY hides text from BEG to END, else 0.
+A hiding overlay starts that far before the body of its card; see
+`omacs-transcript--place-overlay'."
+  (if (and (overlay-get overlay 'invisible) (< beg end)) 1 0))
+
 (defun omacs-transcript--start (node)
   "Return the current first position of NODE."
   (cond
    ((omacs-transcript--node-start node)
     (marker-position (omacs-transcript--node-start node)))
    ((omacs-transcript--node-overlay node)
-    (- (overlay-start (omacs-transcript--node-overlay node))
-       (omacs-transcript--node-header node)
-       (omacs-transcript--node-preview node)))
+    (let* ((overlay (omacs-transcript--node-overlay node))
+           (beg (overlay-start overlay)))
+      (- (+ beg (omacs-transcript--fold-offset overlay beg (overlay-end overlay)))
+         (omacs-transcript--node-header node)
+         (omacs-transcript--node-preview node))))
    (t
     (text-property-any (point-min) (omacs-transcript--elements-end)
                        'omacs-element
@@ -250,14 +262,27 @@ creation order.  Omitting PRIORITY preserves the old priority or uses zero."
                                             'line-prefix prefix 'wrap-prefix prefix))
         (put-text-property beg end 'omacs-element id)))))
 
+(defun omacs-transcript--place-overlay (node start)
+  "Put the overlay of NODE, which begins at START, over its body.
+A hidden body also takes the newline in front of it, and the overlay
+shows a line break in its place.  The text after the card then starts
+a screen line of its own.  With that newline left visible, the line
+would start in the hidden body, where Emacs reads the line prefix, and
+would be drawn with the indentation of the body."
+  (when-let* ((overlay (omacs-transcript--node-overlay node)))
+    (let* ((beg (omacs-transcript--body-start node start))
+           (end (+ start (omacs-transcript--node-length node)))
+           (offset (omacs-transcript--fold-offset overlay beg end)))
+      (move-overlay overlay (- beg offset) end)
+      (overlay-put overlay 'after-string
+                   (and (= offset 1) omacs-transcript--fold-break)))))
+
 (defun omacs-transcript--resize (node start delta)
   "Record a change of DELTA characters in NODE at START."
   (cl-incf (omacs-transcript--node-length node) delta)
   (when-let* ((anchor (omacs-transcript--node-start node)))
     (set-marker anchor start))
-  (when-let* ((overlay (omacs-transcript--node-overlay node)))
-    (move-overlay overlay (omacs-transcript--body-start node start)
-                  (+ start (omacs-transcript--node-length node)))))
+  (omacs-transcript--place-overlay node start))
 
 (defun omacs-transcript--note-output (end)
   "Record END as the latest output boundary if it is farther down."
@@ -635,7 +660,8 @@ With QUIET non-nil, do not report the change as new output."
   "Make the card NODE FOLDED or open, materializing its body if needed."
   (let* ((element (omacs-transcript--node-element node))
          (overlay (omacs-transcript--node-overlay node))
-         (changed (not (eq (not (overlay-get overlay 'invisible)) (not folded)))))
+         (changed (not (eq (not (overlay-get overlay 'invisible)) (not folded))))
+         (start (omacs-transcript--start node)))
     (setf (omacs-element-folded element) folded)
     ;; The steady-state fold is only an overlay change.  Laziness and
     ;; previews are the only reasons to change the buffer text.
@@ -643,24 +669,33 @@ With QUIET non-nil, do not report the change as new output."
                (or (omacs-element-preview element)
                    (> (omacs-transcript--node-preview node) 0)
                    (not (omacs-transcript--node-materialized node))))
-      (let ((start (omacs-transcript--start node)))
-        (omacs-transcript--replace-preview node start folded)
-        (unless (or folded (omacs-transcript--node-materialized node))
-          (omacs-transcript--materialize node start))))
+      (omacs-transcript--replace-preview node start folded)
+      (unless (or folded (omacs-transcript--node-materialized node))
+        (omacs-transcript--materialize node start)))
     (overlay-put overlay 'invisible (and folded 'omacs-fold))
+    ;; What the overlay covers depends on whether it hides.
+    (omacs-transcript--place-overlay node start)
     (when changed
-      (let ((icon (omacs-transcript--start node)))
-        (subst-char-in-region icon (1+ icon) (char-after icon) (if folded ?▸ ?▾) t)))))
+      (subst-char-in-region start (1+ start) (char-after start) (if folded ?▸ ?▾) t))))
+
+(defun omacs-transcript--fold-card (id folded)
+  "Make the card ID FOLDED or open.
+Draw a card whose drawing failed again, in that state."
+  (when-let* ((node (omacs-transcript--node id))
+              ((omacs-transcript--node-overlay node)))
+    (if (omacs-transcript--node-failed node)
+        (progn
+          (setf (omacs-element-folded (omacs-transcript--node-element node)) folded)
+          (omacs-transcript--retry-node node t))
+      (omacs-transcript--set-fold node folded))))
 
 (defun omacs-transcript--toggle (id)
   "Switch the card ID between folded and unfolded."
   (when-let* ((node (omacs-transcript--node id))
               (overlay (omacs-transcript--node-overlay node)))
-    (if (omacs-transcript--node-failed node)
-        (progn
-          (setf (omacs-element-folded (omacs-transcript--node-element node)) nil)
-          (omacs-transcript--retry-node node t))
-      (omacs-transcript--set-fold node (not (overlay-get overlay 'invisible))))))
+    (omacs-transcript--fold-card
+     id (and (not (omacs-transcript--node-failed node))
+             (not (overlay-get overlay 'invisible))))))
 
 (defun omacs-transcript--toggle-all ()
   "Open all cards when all are folded, or otherwise fold them all."
@@ -1268,7 +1303,6 @@ character is shown before optional header fields in a narrow window.")
 (defvar-local omacs-transcript--history-session-id nil)
 (defvar-local omacs-transcript--earliest-turn nil)
 (defvar-local omacs-transcript--serial 0)
-(defvar-local omacs-transcript--show-thinking 'default)
 (defvar-local omacs-transcript--loading-history nil)
 (defvar-local omacs-transcript--irc-seen nil)
 (defvar omacs-transcript--drawing-archive nil)
@@ -1682,14 +1716,12 @@ Only inline base64 bytes are shown.  Never resolve URLs or blob references."
 
 (defun omacs-transcript--make-text-element (id turn kind)
   "Create the rendering element for a text or thinking block ID, TURN and KIND."
-  (let ((block (omacs-transcript--make-block))
-        (show (if (eq omacs-transcript--show-thinking 'default)
-                  omacs-show-thinking omacs-transcript--show-thinking)))
+  (let ((block (omacs-transcript--make-block)))
     (make-omacs-element
      :id id :kind kind :turn turn :data block
      :body #'omacs-transcript--draw-block-body
      :summary (and (eq kind 'thinking) #'omacs-transcript--thinking-title)
-     :folded (and (eq kind 'thinking) (not show))
+     :folded (and (eq kind 'thinking) (not omacs-show-thinking))
      :prefix (and (eq kind 'assistant) "  ")
      :plist (and (eq kind 'assistant) (list :paragraph t))
      :decorate (when (eq kind 'assistant)
@@ -2734,31 +2766,31 @@ With PRESERVE-POSITION non-nil, restore reader positions on redraw completion."
   (interactive)
   (omacs-hide-conversation (omacs-transcript--require-session)))
 
-(defun omacs-transcript--set-thinking (buffer)
-  "Toggle thinking in BUFFER and set its default for new thinking blocks."
-  (with-current-buffer buffer
-    (omacs-transcript-flush)
-    (let* ((nodes (cl-remove-if-not (lambda (node)
-                                      (eq (omacs-element-kind (omacs-transcript--node-element node))
-                                          'thinking))
-                                    omacs-transcript--cards))
-           (show (if nodes
-                     (cl-every (lambda (node)
-                                 (omacs-element-folded (omacs-transcript--node-element node)))
-                               nodes)
-                   (not (if (eq omacs-transcript--show-thinking 'default)
-                            omacs-show-thinking omacs-transcript--show-thinking)))))
-      (setq omacs-transcript--show-thinking show)
-      (dolist (node nodes)
-        (omacs-transcript--enqueue buffer #'omacs-transcript--set-fold node (not show)))
-      (omacs-transcript-flush))))
+(defun omacs-transcript--fold-thinking (folded)
+  "Make every thinking block drawn in the current buffer FOLDED or open."
+  (dolist (node omacs-transcript--cards)
+    (let ((element (omacs-transcript--node-element node)))
+      (when (eq (omacs-element-kind element) 'thinking)
+        (omacs-transcript--apply-operation
+         #'omacs-transcript--fold-card (list (omacs-element-id element) folded))))))
 
 (defun omacs-toggle-thinking ()
-  "Open every thinking block, or fold them all if any are open."
+  "Show the thinking blocks, or hide them when they are shown.
+The switch is `omacs-show-thinking'.  One call always flips it, whatever
+single blocks were opened or folded by hand.  It covers every conversation
+and every sub-agent transcript: the blocks already drawn, a block that is
+still streaming, and the blocks that arrive later.  It works from any
+buffer."
   (interactive)
-  (let ((buffer (if (derived-mode-p 'omacs-transcript-mode) (current-buffer)
-                  (omacs-transcript-buffer (omacs-transcript--require-session) t))))
-    (omacs-transcript--set-thinking buffer)))
+  (setq omacs-show-thinking (not omacs-show-thinking))
+  (dolist (buffer (buffer-list))
+    (when (with-current-buffer buffer (derived-mode-p 'omacs-transcript-mode))
+      ;; Queued after the blocks that are waiting to be drawn, so that none
+      ;; of them keeps the state it was created in.
+      (omacs-transcript--enqueue buffer #'omacs-transcript--fold-thinking
+                                 (not omacs-show-thinking))
+      (omacs-transcript-flush buffer)))
+  (message "Thinking blocks %s" (if omacs-show-thinking "shown" "hidden")))
 
 (defun omacs-transcript--command-body (element)
   "Draw the accumulated ANSI output of slash command ELEMENT."

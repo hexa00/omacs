@@ -262,6 +262,31 @@
         (execute-kbd-macro (kbd "M->"))
         (should-not (string-search "↓ new" (format-mode-line header-line-format nil reader buffer)))))))
 
+(ert-deftest omacs-transcript-window-hidden-thinking-leaves-the-reply-its-indentation ()
+  (save-window-excursion
+    (delete-other-windows)
+    (omacs-transcript-windows--with-view (buffer session "selftest-run.jsonl")
+      (let ((omacs-show-thinking nil)
+            (window (selected-window))
+            (reply "Reply after the block"))
+        (omacs-session--receive
+         session
+         (json-parse-string
+          "{\"type\":\"message_end\",\"messageId\":\"reasoned\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Reasoning of the block\"},{\"type\":\"text\",\"text\":\"Reply after the block\"}]}}"))
+        (omacs-transcript-flush)
+        (redisplay t)
+        (let ((never-opened (omacs-transcript-windows--coordinates window reply)))
+          (omacs-toggle-thinking)
+          (redisplay t)
+          (should (> (cdr (omacs-transcript-windows--coordinates window reply))
+                     (cdr never-opened)))
+          ;; Hidden again, the reply is back where it was, not indented like
+          ;; the body that is hidden in front of it.
+          (omacs-toggle-thinking)
+          (redisplay t)
+          (should (equal (omacs-transcript-windows--coordinates window reply)
+                         never-opened)))))))
+
 (ert-deftest omacs-transcript-window-header-honors-priority-from-any-producer ()
   (save-window-excursion
     (delete-other-windows)
