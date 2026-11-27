@@ -1059,7 +1059,8 @@ def main():
     parser.add_argument('--through', type=int, choices=range(1, 15), default=14,
                         help='stop after this numbered step')
     parser.add_argument('--step', action='append', type=int, choices=range(1, 15),
-                        help='only run these acceptance steps, including any prerequisites')
+                        help='only run these acceptance steps, with the earlier steps listed for them '
+                             'in main(); --through N runs every step up to N')
     args = parser.parse_args()
     if args.group not in ('acceptance', 'depth'):
         parser.error('OMACS_LIVE_GROUP must be acceptance or depth')
@@ -1074,7 +1075,11 @@ def main():
             steps.add(7)
         if 4 in steps:
             steps.add(3)
-        if 3 in steps or 12 in steps or 14 in steps:
+        if 9 in steps:
+            # Step 9 returns to the session that step 8 named.
+            steps.add(8)
+        if steps & {3, 8, 12, 14}:
+            # These read or resume what step 2 created.
             steps.add(2)
         steps.add(1)
     if depth:
