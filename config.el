@@ -5,5 +5,45 @@
       display-line-numbers-type t
       org-directory "~/org/")
 
+;; `C-c' with an arrow key selects the window in that direction.  Popups count:
+;; Doom marks them `no-other-window', which `C-x o' and `windmove' skip.
+(defun my/window--select (direction)
+  "Select the window in DIRECTION as seen from point, a popup included.
+DIRECTION is `left', `right', `above' or `below'."
+  (let ((window (window-in-direction direction nil t)))
+    (unless window
+      (user-error "No window %s"
+                  (if (memq direction '(left right))
+                      (format "to the %s" direction)
+                    direction)))
+    (select-window window)))
+
+(defun my/window-left ()
+  "Select the window to the left."
+  (interactive)
+  (my/window--select 'left))
+
+(defun my/window-right ()
+  "Select the window to the right."
+  (interactive)
+  (my/window--select 'right))
+
+(defun my/window-up ()
+  "Select the window above."
+  (interactive)
+  (my/window--select 'above))
+
+(defun my/window-down ()
+  "Select the window below."
+  (interactive)
+  (my/window--select 'below))
+
+;; In the leader map these win over the `C-c' arrow keys of Markdown and Org.
+(map! :leader
+      :desc "Window to the left"  "<left>"  #'my/window-left
+      :desc "Window to the right" "<right>" #'my/window-right
+      :desc "Window above"        "<up>"    #'my/window-up
+      :desc "Window below"        "<down>"  #'my/window-down)
+
 (when (file-exists-p (expand-file-name "local.el" doom-user-dir))
   (load! "local.el"))

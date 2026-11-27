@@ -208,6 +208,62 @@
 (ert-deftest omacs-doom-layout-bottom ()
   (omacs-doom--exercise-popups 'bottom))
 
+(defun omacs-doom--exercise-arrows (layout moves)
+  "Press the leader's arrow keys in LAYOUT and check where each one lands.
+MOVES is a list of (FROM KEY TO), each naming `code', `transcript' or
+`composer'.  A TO equal to FROM stands for a frame edge."
+  (let ((omacs-layout layout))
+    (omacs-doom--with-project (code session)
+      (let* ((pair (omacs-conversation-windows session))
+             (windows `((code . ,code)
+                        (transcript . ,(car pair))
+                        (composer . ,(cdr pair)))))
+        (pcase-dolist (`(,from ,key ,to) moves)
+          (select-window (alist-get from windows))
+          (if (eq from to)
+              (should-error (omacs-doom--key key) :type 'user-error)
+            (omacs-doom--key key))
+          (should (eq (selected-window) (alist-get to windows))))))))
+
+(ert-deftest omacs-doom-arrow-keys-left ()
+  (omacs-doom--exercise-arrows
+   'left
+   '((composer "C-c <up>" transcript)
+     (transcript "C-c <down>" composer)
+     (transcript "C-c <right>" code)
+     (composer "C-c <right>" code)
+     (code "C-c <left>" transcript)
+     (transcript "C-c <left>" transcript))))
+
+(ert-deftest omacs-doom-arrow-keys-right ()
+  (omacs-doom--exercise-arrows
+   'right
+   '((composer "C-c <up>" transcript)
+     (transcript "C-c <down>" composer)
+     (transcript "C-c <left>" code)
+     (composer "C-c <left>" code)
+     (code "C-c <right>" transcript)
+     (transcript "C-c <right>" transcript))))
+
+(ert-deftest omacs-doom-arrow-keys-bottom ()
+  (omacs-doom--exercise-arrows
+   'bottom
+   '((composer "C-c <up>" transcript)
+     (transcript "C-c <up>" code)
+     (code "C-c <down>" transcript)
+     (transcript "C-c <down>" composer)
+     (composer "C-c <down>" composer))))
+
+(ert-deftest omacs-doom-arrow-keys-win-over-mode-keys ()
+  ;; Markdown and Org bind `C-c' with an arrow key themselves.
+  (dolist (mode '(markdown-mode org-mode))
+    (with-temp-buffer
+      (funcall mode)
+      (should (eq (key-binding (kbd "C-c <left>")) #'my/window-left))
+      (should (eq (key-binding (kbd "C-c <right>")) #'my/window-right))
+      (should (eq (key-binding (kbd "C-c <up>")) #'my/window-up))
+      (should (eq (key-binding (kbd "C-c <down>")) #'my/window-down)))))
+
 (ert-deftest omacs-doom-registered-pair-rules ()
   (let ((omacs-layout 'left))
     (omacs-doom--with-project (code session)

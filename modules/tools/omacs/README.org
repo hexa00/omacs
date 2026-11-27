@@ -41,6 +41,11 @@ code. Doom's =C-`= toggles popups, including both views (=M-x +popup/toggle=
 also works when a terminal does not report the key). If a view was raised or
 closed on its own, =C-c j c= repairs the pair.
 
+The =config.el= of this repository, not the module, binds =C-c= with an arrow
+key: it selects the window in the direction of the arrow, and the transcript
+and the composer count as windows. In Markdown and Org buffers these keys
+replace the modes' own =C-c= arrow keys.
+
 =RET= sends from the composer, =C-j= inserts a newline, and =S-RET=,
 =C-RET=, or =M-RET= queues a follow-up. When there is an active operation,
 =C-g= in the composer or transcript interrupts it unless a region or a
