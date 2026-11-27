@@ -1098,6 +1098,89 @@ With SHELL-FROM-DRAFT, send the second shell command twice from the draft."
                   (should (zerop (process-exit-status child)))))
             (when (process-live-p child) (delete-process child))))))))
 
+(defun omacs-composer-test--remember (session &rest prompts)
+  "Record PROMPTS as SESSION's sent prompts, oldest first."
+  (dolist (prompt prompts)
+    (omacs-composer--save-history session prompt)))
+
+(defmacro omacs-composer-test--in-composer (session &rest body)
+  "Run BODY with SESSION's composer shown in the selected window."
+  (declare (indent 1))
+  `(save-window-excursion
+     (switch-to-buffer (omacs-composer-buffer ,session t))
+     ,@body))
+
+(defun omacs-composer-test--arrow (keys)
+  "Press KEYS in the composer of the selected window and return its draft."
+  (execute-kbd-macro (kbd keys))
+  (buffer-string))
+
+(ert-deftest omacs-composer-arrows-step-one-prompt-per-press ()
+  (omacs-composer-test--with-session (session "idle-steer-steer.jsonl")
+    (omacs-composer-test--ready session)
+    (let ((two-lines "Middle prompt\nof two lines"))
+      (omacs-composer-test--remember session "Oldest prompt" two-lines "Newest prompt")
+      (omacs-composer-test--in-composer session
+        ;; From an empty draft each press shows one prompt further back, a
+        ;; prompt of several lines included, and stops at the oldest.
+        (should (equal (omacs-composer-test--arrow "<up>") "Newest prompt"))
+        (should (equal (omacs-composer-test--arrow "<up>") two-lines))
+        (should (equal (omacs-composer-test--arrow "<up>") "Oldest prompt"))
+        (should (equal (omacs-composer-test--arrow "<up>") "Oldest prompt"))
+        ;; And forward again, to the empty draft the walk started from.
+        (should (equal (omacs-composer-test--arrow "<down>") two-lines))
+        (should (equal (omacs-composer-test--arrow "<down>") "Newest prompt"))
+        (should (equal (omacs-composer-test--arrow "<down>") ""))
+        (should (equal (omacs-composer-test--arrow "<down>") ""))
+        ;; A draft that `M-p' set aside comes back the same way.
+        (insert "Unsent draft")
+        (should (equal (omacs-composer-test--arrow "M-p") "Newest prompt"))
+        (should (equal (omacs-composer-test--arrow "<down>") "Unsent draft"))))))
+
+(ert-deftest omacs-composer-arrows-leave-a-draft-being-written-alone ()
+  (omacs-composer-test--with-session (session "idle-steer-steer.jsonl")
+    (omacs-composer-test--ready session)
+    (omacs-composer-test--remember session "An earlier prompt")
+    (omacs-composer-test--in-composer session
+      (let ((draft "A draft being written\nwith a second line"))
+        (insert draft)
+        ;; Up its two lines and against the top, then down and against the
+        ;; bottom: the cursor moves and the text stays.
+        (dotimes (_ 4)
+          (should (equal (omacs-composer-test--arrow "<up>") draft)))
+        (should (bobp))
+        (dotimes (_ 4)
+          (should (equal (omacs-composer-test--arrow "<down>") draft)))
+        (should (eobp)))
+      ;; A recalled prompt that was edited is a draft like any other.
+      (erase-buffer)
+      (should (equal (omacs-composer-test--arrow "<up>") "An earlier prompt"))
+      (insert ", changed")
+      (should (equal (omacs-composer-test--arrow "<up>") "An earlier prompt, changed"))
+      (should (equal (omacs-composer-test--arrow "<down>") "An earlier prompt, changed")))))
+
+(ert-deftest omacs-composer-arrows-move-inside-a-recalled-prompt ()
+  (omacs-composer-test--with-session (session "idle-steer-steer.jsonl")
+    (omacs-composer-test--ready session)
+    (let ((recalled "Line one\nline two\nline three"))
+      (omacs-composer-test--remember session "Earlier prompt" recalled)
+      (omacs-composer-test--in-composer session
+        (should (equal (omacs-composer-test--arrow "<up>") recalled))
+        ;; Away from the first line the arrows are cursor keys, and a prefix
+        ;; argument counts lines.
+        (should (equal (omacs-composer-test--arrow "C-u 2 <down>") recalled))
+        (should (= 3 (line-number-at-pos)))
+        (should (equal (omacs-composer-test--arrow "<up>") recalled))
+        (should (equal (omacs-composer-test--arrow "<up>") recalled))
+        (should (= 1 (line-number-at-pos)))
+        ;; Selecting upwards from the first line recalls nothing.
+        (should (equal (condition-case nil
+                           (omacs-composer-test--arrow "S-<up>")
+                         (beginning-of-buffer (buffer-string)))
+                       recalled))
+        (deactivate-mark)
+        (should (equal (omacs-composer-test--arrow "<up>") "Earlier prompt"))))))
+
 (defun omacs-composer-test--prediction-fixture (&rest entries)
   "Splice schema-built wire ENTRIES into a copy of a recorded idle turn."
   (let ((file (expand-file-name "predictions.jsonl" default-directory)))

@@ -415,5 +415,30 @@
             (should (= (point-min) (window-start composer)))
             (should (equal "First draft line\nSecond draft line" (omacs-composer-text session)))))))))
 
+(ert-deftest omacs-window-composer-arrows-count-wrapped-rows-as-lines ()
+  (omacs-layout-test--with-session
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (let* ((omacs-history-file (expand-file-name "prompt-history" omacs-test-project-directory))
+           (composer (cdr (omacs-show-conversation session 'here)))
+           ;; One line that needs about three rows of this window.
+           (wrapped (mapconcat #'identity (make-list (window-width composer) "ab") " ")))
+      (omacs-composer--save-history session "Earlier prompt")
+      (omacs-composer--save-history session wrapped)
+      (select-window composer)
+      (redisplay t)
+      (execute-kbd-macro (kbd "<up>"))
+      (should (equal wrapped (buffer-string)))
+      (should (> (count-screen-lines (point-min) (point-max) nil composer) 1))
+      ;; One press per prompt, also for one line on several rows.
+      (execute-kbd-macro (kbd "<up>"))
+      (should (equal "Earlier prompt" (buffer-string)))
+      (execute-kbd-macro (kbd "<down>"))
+      (should (equal wrapped (buffer-string)))
+      ;; On its last row, up is a cursor key again.
+      (let ((end (point)))
+        (execute-kbd-macro (kbd "<up>"))
+        (should (equal wrapped (buffer-string)))
+        (should (< (point) end))))))
+
 (provide 'omacs-layout-windows-test)
 ;;; omacs-layout-windows-test.el ends here

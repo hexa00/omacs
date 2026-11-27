@@ -30,6 +30,8 @@
 ;; `omacs-interrupt', `omacs-continue', `omacs-queued-message' and
 ;; `omacs-deliver-queue' act on the session's run and pending input.
 ;; `omacs-interrupt-on-quit-h' is also the Doom escape hook entry point.
+;; `omacs-composer-up' and `omacs-composer-down' are the arrow keys: they
+;; move by line and recall prompts from the first and the last line.
 
 ;;; Code:
 
@@ -189,7 +191,9 @@ The engine is chosen by omp's spelling.autocomplete setting."
                           :filter omacs-composer--prediction-binding)
   "M-p" #'omacs-composer-history-previous
   "M-n" #'omacs-composer-history-next
-  "M-r" #'omacs-composer-history-search)
+  "M-r" #'omacs-composer-history-search
+  "<up>" #'omacs-composer-up
+  "<down>" #'omacs-composer-down)
 
 (define-derived-mode omacs-composer-mode text-mode "Omacs Composer"
   "Major mode for editing the draft of an oh-my-pi conversation.
@@ -1097,6 +1101,80 @@ SOURCE identifies the operation that produced it."
   (if (< omacs-composer--history-index 0)
       (message "No later omacs prompt")
     (omacs-composer--visit-history (omacs-composer--session) (1- omacs-composer--history-index))))
+
+(defun omacs-composer--edge-line-p (direction)
+  "Return non-nil if point is on the first line, or on the last one.
+DIRECTION is -1 for the first line and 1 for the last.  Lines are screen
+lines where the arrow keys move by screen lines."
+  (save-excursion
+    (cond
+     (line-move-visual (zerop (vertical-motion direction)))
+     ((< direction 0) (= (pos-bol) (point-min)))
+     (t (= (pos-eol) (point-max))))))
+
+(defun omacs-composer--arrow-moves-only-p ()
+  "Return non-nil when an arrow key must move and recall nothing.
+That is with a prefix argument, and while text is being selected."
+  (or current-prefix-arg this-command-keys-shift-translated (region-active-p)))
+
+(defun omacs-composer--move-line (command)
+  "Run the line motion COMMAND as if its own key had been pressed.
+`line-move' keeps the column only across commands of these two names."
+  (setq this-command command)
+  (call-interactively command))
+
+(defun omacs-composer--recall-at-edge (direction)
+  "Recall the prompt before the one shown, or the one after it.
+DIRECTION is -1 for the prompt before and 1 for the one after.  Leave
+point where the next press steps one prompt further, as omp's editor
+does: at the start of a prompt of several lines reached going up, and
+otherwise at the end."
+  (let ((index omacs-composer--history-index))
+    (if (< direction 0)
+        (omacs-composer-history-previous)
+      (omacs-composer-history-next))
+    (unless (eql index omacs-composer--history-index)
+      (goto-char (point-max))
+      (when (and (< direction 0) (not (omacs-composer--edge-line-p -1)))
+        (goto-char (point-min))))))
+
+(defun omacs-composer-up ()
+  "Move up a line, or recall the prompt before the one shown.
+This follows omp's own editor.  In an empty draft, show the last prompt.
+On the first line of a recalled prompt, show the prompt before it.  On
+the first line of a draft being written, only go to its start: such a
+draft is never replaced.  With a prefix argument, and while text is
+being selected, move as `previous-line' does."
+  (interactive)
+  (cond
+   ((omacs-composer--arrow-moves-only-p)
+    (omacs-composer--move-line #'previous-line))
+   ((= (point-min) (point-max))
+    (omacs-composer--recall-at-edge -1))
+   ((not (omacs-composer--edge-line-p -1))
+    (omacs-composer--move-line #'previous-line))
+   ((>= omacs-composer--history-index 0)
+    (omacs-composer--recall-at-edge -1))
+   (t
+    (goto-char (point-min)))))
+
+(defun omacs-composer-down ()
+  "Move down a line, or recall the prompt after the one shown.
+This follows omp's own editor.  On the last line of a recalled prompt,
+show the prompt after it, and after the newest one the draft that was
+there before.  On the last line of a draft being written, only go to
+its end.  With a prefix argument, and while text is being selected,
+move as `next-line' does."
+  (interactive)
+  (cond
+   ((omacs-composer--arrow-moves-only-p)
+    (omacs-composer--move-line #'next-line))
+   ((not (omacs-composer--edge-line-p 1))
+    (omacs-composer--move-line #'next-line))
+   ((>= omacs-composer--history-index 0)
+    (omacs-composer--recall-at-edge 1))
+   (t
+    (goto-char (point-max)))))
 
 (defun omacs-composer-history-search ()
   "Search the current project's prompt history and recall a match."
