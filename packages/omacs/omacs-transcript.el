@@ -117,7 +117,8 @@ PREFIX is displayed before each line, without modifying the source text."
 (defvar-local omacs-transcript--queue nil)
 (defvar-local omacs-transcript--timer nil)
 (defvar-local omacs-transcript--interval nil)
-(defvar-local omacs-transcript--flushing nil)
+(defvar omacs-transcript--flushing nil
+  "Buffers whose queued operations are being drawn.")
 (defvar-local omacs-transcript--row-width nil)
 (defvar-local omacs-transcript--image-area nil)
 (defvar omacs-transcript--output-end nil)
@@ -1041,15 +1042,16 @@ Preserve each window's position unless its point was already at the end."
   (let ((buffer (or buffer (current-buffer))))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (unless omacs-transcript--flushing
-          (omacs-transcript--cancel-timer)
+        ;; A timer that calls this is spent, even if its flush is skipped.
+        (omacs-transcript--cancel-timer)
+        (unless (memq buffer omacs-transcript--flushing)
           (when omacs-transcript--queue
             (let* ((queue (nreverse omacs-transcript--queue))
                    (windows (omacs-transcript--window-positions))
                    (omacs-transcript--window-anchors windows)
                    (omacs-transcript--output-end
                     (and (cl-some #'cdr windows) (make-marker)))
-                   (omacs-transcript--flushing t))
+                   (omacs-transcript--flushing (cons buffer omacs-transcript--flushing)))
               (setq omacs-transcript--queue nil)
               (let ((inhibit-read-only t)
                     (inhibit-redisplay t))
@@ -1061,7 +1063,10 @@ Preserve each window's position unless its point was already at the end."
                   (when omacs-transcript--output-end
                     (set-marker omacs-transcript--output-end nil))))
               (when windows
-                (redisplay t)))))))))
+                (redisplay t)))
+            ;; Redisplay runs the timers that are due.  This buffer's timer may
+            ;; have been one of them, for operations queued while drawing.
+            (omacs-transcript--schedule)))))))
 
 (defun omacs-transcript--following ()
   "Clear the new output indicator after point reaches the end."

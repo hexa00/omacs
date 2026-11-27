@@ -370,6 +370,49 @@
           (omacs-transcript-flush)
           (should (equal (omacs-transcript-test--text) "Main answer\n")))))))
 
+(ert-deftest omacs-transcript-test-flush-leaves-the-due-timer-of-another-view-to-draw ()
+  (save-window-excursion
+    (let ((omacs-stream-flush-interval 0))
+      (with-temp-buffer
+        (omacs-transcript-mode)
+        (let ((main (current-buffer)))
+          (set-window-buffer (selected-window) main)
+          (with-temp-buffer
+            (omacs-transcript-mode)
+            (setq omacs-buffer-kind 'agent)
+            (let ((child (current-buffer)))
+              (set-window-buffer (split-window) child)
+              (omacs-transcript-add child (make-omacs-element :id "first" :kind 'assistant))
+              (omacs-transcript-append child "first" "Child answer")
+              (with-current-buffer main
+                (omacs-transcript-add main (make-omacs-element :id "first" :kind 'assistant))
+                (omacs-transcript-append main "first" "Main answer")
+                ;; The redisplay that ends this flush runs the child's due timer.
+                (omacs-transcript-flush))
+              (should (omacs-test-wait-until (lambda () (not (zerop (buffer-size)))) 2))
+              (should (equal (omacs-transcript-test--text) "Child answer\n"))
+              (should-not omacs-transcript--timer))))))))
+
+(ert-deftest omacs-transcript-test-operation-queued-while-drawing-is-drawn-next ()
+  (save-window-excursion
+    (let ((omacs-stream-flush-interval 0))
+      (with-temp-buffer
+        (omacs-transcript-mode)
+        (let* ((buffer (current-buffer))
+               (second (make-omacs-element :id "second" :body (lambda (_) (insert "Second\n"))))
+               (first (make-omacs-element
+                       :id "first"
+                       :body (lambda (_)
+                               (insert "First\n")
+                               (omacs-transcript-add buffer second)))))
+          (set-window-buffer (selected-window) buffer)
+          (omacs-transcript-add buffer first)
+          ;; The timer of the second element falls due in this flush's redisplay.
+          (omacs-transcript-flush)
+          (should (omacs-test-wait-until (lambda () (omacs-transcript-element buffer "second")) 2))
+          (should (equal (omacs-transcript-test--text) "First\nSecond\n"))
+          (should-not omacs-transcript--timer))))))
+
 (ert-deftest omacs-transcript-test-turn-card-and-scoped-button-motion ()
   (with-temp-buffer
     (omacs-transcript-mode)
