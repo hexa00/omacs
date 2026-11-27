@@ -695,8 +695,12 @@ MOVES is a list of (FROM KEY TO), each naming `code', `transcript' or
         (select-window (cdr pair))
         (omacs-composer-set-text session "Open the ask dialog")
         (omacs-doom--key "RET")
-        (omacs-doom--await (lambda () (omacs-dialog-requests session)))
-        (omacs-doom--key "C-c j RET")
+        ;; The question opens its form by itself and gives it the cursor,
+        ;; because the reader is in the conversation that asks.
+        (omacs-doom--await
+         (lambda ()
+           (eq (buffer-local-value 'omacs-buffer-kind (window-buffer (selected-window))) 'form)))
+        (set-buffer (window-buffer (selected-window)))
         (should (eq major-mode 'omacs-form-mode))
         (let ((window (selected-window)))
           (with-current-buffer (window-buffer window)
@@ -713,7 +717,95 @@ MOVES is a list of (FROM KEY TO), each naming `code', `transcript' or
             (should (eq (key-binding (kbd "C-c l c")) #'omacs-toggle)))
           (omacs-doom--quits-p)
           (should (window-live-p window))
+          (should (equal (omacs-conversation-windows session) pair))
+          ;; Answered, the dialog closes and the cursor is back in the
+          ;; composer, where the question found the reader.
+          (omacs-doom--key "C-c C-c")
+          (should-not (window-live-p window))
+          (should-not (seq-some (lambda (buffer)
+                                  (eq (buffer-local-value 'major-mode buffer) 'omacs-form-mode))
+                                (buffer-list)))
+          (should (eq (selected-window) (cdr pair)))
           (should (equal (omacs-conversation-windows session) pair)))))))
+
+(defun omacs-doom--recorded-ask (id question)
+  "Return the question dialog of doom/ask.jsonl as a frame with ID.
+It asks QUESTION, so that two of them leave two lines in the messages."
+  (with-temp-buffer
+    (insert-file-contents (omacs-doom--test-path "doom/ask.jsonl"))
+    (let (frame)
+      (while (and (not frame) (not (eobp)))
+        (let ((candidate (gethash "frame" (json-parse-string
+                                           (buffer-substring (pos-bol) (pos-eol))
+                                           :null-object nil :false-object nil))))
+          (when (equal (gethash "method" candidate) "ask")
+            (setq frame candidate)))
+        (forward-line 1))
+      (puthash "id" id frame)
+      (puthash "question" question (aref (gethash "questions" frame) 0))
+      frame)))
+
+(defun omacs-doom--question-form (session)
+  "Return the live form buffer of SESSION's newest open request, or nil."
+  (when-let* ((request (car (last (omacs-dialog-requests session))))
+              (form (omacs-dialog-request-buffer request))
+              ((buffer-live-p form)))
+    form))
+
+(defun omacs-doom--hints-to-answer ()
+  "Count the echo-area lines that told the reader how to answer a question."
+  (with-current-buffer (messages-buffer)
+    (how-many "to answer)$" (point-min) (point-max))))
+
+(ert-deftest omacs-doom-question-takes-neither-code-nor-another-popup ()
+  (let ((omacs-layout 'left))
+    (omacs-doom--with-project (code session "doom/ask.jsonl")
+      (let ((pair (omacs-conversation-windows session))
+            (source (window-buffer code))
+            (hints (omacs-doom--hints-to-answer)))
+        (unwind-protect
+            (progn
+              ;; In a code window the form comes up as a popup, and the cursor stays.
+              (select-window code)
+              (omacs-session--receive
+               session (omacs-doom--recorded-ask "asked-from-code" "Asked from code?"))
+              (omacs-doom--await
+               (lambda ()
+                 (when-let* ((form (omacs-doom--question-form session)))
+                   (get-buffer-window form))))
+              (let* ((form (omacs-doom--question-form session))
+                     (popup (get-buffer-window form)))
+                (should (eq (selected-window) code))
+                (should (eq (window-buffer code) source))
+                (should (+popup-window-p popup))
+                (should (eq (window-parameter popup 'window-side) 'bottom))
+                (should (= (omacs-doom--hints-to-answer) (1+ hints)))
+                (should (equal (omacs-conversation-windows session) pair))
+                ;; A second question while the reader is in that popup: Doom
+                ;; would show it in the same window, so it waits on its card.
+                (select-window popup)
+                (omacs-session--receive
+                 session (omacs-doom--recorded-ask "asked-from-popup" "Asked from a popup?"))
+                (omacs-doom--await (lambda () (= (omacs-doom--hints-to-answer) (+ 2 hints))))
+                (should (eq (selected-window) popup))
+                (should (eq (window-buffer popup) form))
+                (should-not (omacs-doom--question-form session))
+                ;; The first form closed, the second takes the popup by itself,
+                ;; and the cursor is back in the code window.
+                (set-buffer form)
+                (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+                  (call-interactively #'omacs-form-cancel))
+                (should-not (buffer-live-p form))
+                (omacs-doom--await
+                 (lambda ()
+                   (when-let* ((next (omacs-doom--question-form session)))
+                     (get-buffer-window next))))
+                (should (+popup-window-p (get-buffer-window (omacs-doom--question-form session))))
+                (should (eq (selected-window) code))
+                (should (eq (window-buffer code) source))))
+          (dolist (buffer (buffer-list))
+            (when (eq (buffer-local-value 'omacs-buffer-kind buffer) 'form)
+              (kill-buffer buffer))))))))
 
 (when (modulep! :tools magit)
   (ert-deftest omacs-doom-magit-from-changed-file ()

@@ -596,9 +596,10 @@ class Depth:
                    'Extension ask did not show a request card', label='ask-card')
         requests = [f for f in live.incoming('extension_ui_request', before) if f.get('method') == 'ask']
         require(len(requests) == 1, 'Expected one batched extension ask')
-        live.keys('C-c', 'j', 'RET')
-        live.until(lambda s: 'Which test tag?' in pane(s, 'form').get('text', ''), 'Ask form omitted a question',
-                   label='ask-form')
+        # No key: the prompt was sent from the composer, so the form takes the cursor itself.
+        live.until(lambda s: 'Which test tag?' in pane(s, 'form').get('text', '')
+                   and pane(s, 'form').get('selected'),
+                   'Ask form did not open by itself with the cursor, or omitted a question', label='ask-form')
         live.navigate('(omacs-live--ask-point \"color\" \"Blue\")')
         live.keys('RET')
         live.navigate('(omacs-live--ask-point \"tag\" \"Other\")')
@@ -612,6 +613,8 @@ class Depth:
         require(result.get('answers') == [{'id': 'color', 'selectedOptions': ['Blue']},
                                           {'id': 'tag', 'selectedOptions': [], 'customInput': 'unique-custom'}],
                 f'Incorrect combined answers: {result.get("answers")}')
+        live.until(lambda s: not pane(s, 'form'), 'Ask dialog stayed open after its answers were sent',
+                   label='ask-closed')
 
     def host(self):
         live = self.live

@@ -314,6 +314,167 @@
               (should (eq (omacs-display-auxiliary buffer) window)))
           (kill-buffer buffer))))))
 
+(ert-deftest omacs-window-pair-closing-auxiliary-returns-to-its-origin ()
+  (dolist (layout '(left bottom))
+    (omacs-layout-test--with-session
+      (let* ((pair (omacs-show-conversation session layout))
+             (composer (cdr pair))
+             (buffer (omacs-window-test--buffer "layout-auxiliary-close" 'form)))
+        (unwind-protect
+            (progn
+              ;; Doom marks the conversation windows this way, and Emacs then
+              ;; passes them over when it picks a window after deleting one.
+              (set-window-parameter composer 'no-other-window t)
+              (select-window composer)
+              (let ((window (omacs-display-auxiliary buffer)))
+                (should (eq (selected-window) window))
+                (omacs-close-auxiliary buffer)
+                (should-not (buffer-live-p buffer))
+                (should-not (window-live-p window))
+                (should (eq (selected-window) composer))
+                (should (eq (window-buffer code) source))
+                (should (equal (omacs-conversation-windows session) pair))))
+          (when (buffer-live-p buffer)
+            (kill-buffer buffer)))))))
+
+(defun omacs-layout-test--question (session id)
+  "Make SESSION receive a form question with ID.
+The frame has the four fields of the recorded ones in host-ui-forms.jsonl."
+  (omacs-session--receive
+   session
+   (json-parse-string
+    (json-serialize
+     `(:type "extension_ui_request" :id ,id :method "form"
+       :html ,(concat "<form><p>Which one?</p><label>"
+                      "<input type=\"radio\" name=\"pick\" value=\"a\">A</label></form>"))))))
+
+(defun omacs-layout-test--form (session)
+  "Return the live form buffer of SESSION's oldest open request, or nil."
+  (when-let* ((request (car (omacs-dialog-requests session)))
+              (form (omacs-dialog-request-buffer request))
+              ((buffer-live-p form)))
+    form))
+
+(defmacro omacs-layout-test--with-question (messages &rest body)
+  "Run BODY, collecting echo-area messages in MESSAGES, then kill every form."
+  (declare (indent 1))
+  `(let (,messages)
+     (unwind-protect
+         (cl-letf (((symbol-function 'message)
+                    (lambda (format-string &rest arguments)
+                      (when format-string
+                        (push (apply #'format-message format-string arguments) ,messages)))))
+           ,@body)
+       (dolist (buffer (buffer-list))
+         (when (eq (buffer-local-value 'omacs-buffer-kind buffer) 'form)
+           (kill-buffer buffer))))))
+
+(defun omacs-layout-test--told-how-to-answer-p (messages)
+  (seq-some (lambda (text) (string-search "to answer)" text)) messages))
+
+(ert-deftest omacs-window-question-opens-its-form-for-a-reader-in-the-conversation ()
+  (omacs-layout-test--with-session
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (let ((composer (cdr (omacs-show-conversation session 'left))))
+      (select-window composer)
+      (omacs-layout-test--with-question messages
+        (omacs-layout-test--question session "question-in-conversation")
+        ;; The form takes the cursor without a key being pressed.
+        (should (omacs-test-wait-until
+                 (lambda ()
+                   (when-let* ((form (omacs-layout-test--form session)))
+                     (eq (window-buffer (selected-window)) form)))))
+        (let ((form (window-buffer (selected-window)))
+              (transcript (omacs-transcript-buffer session)))
+          (should-not (omacs-layout-test--told-how-to-answer-p messages))
+          (omacs-transcript-flush transcript)
+          (with-current-buffer transcript
+            (should (string-search "Which one?" (buffer-string)))
+            (should-not (string-search "[Answer" (buffer-string)))
+            (should-not (string-search "[Cancel]" (buffer-string))))
+          (with-current-buffer form
+            (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+              (call-interactively #'omacs-form-cancel)))
+          ;; Closed, the cursor is back where the question found it.
+          (should-not (buffer-live-p form))
+          (should (eq (selected-window) composer))
+          (should (eq (window-buffer code) source)))))))
+
+(ert-deftest omacs-window-question-leaves-the-cursor-in-a-code-window ()
+  (omacs-layout-test--with-session
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (omacs-show-conversation session 'left)
+    (select-window code)
+    (omacs-layout-test--with-question messages
+      (omacs-layout-test--question session "question-in-code")
+      (should (omacs-test-wait-until
+               (lambda ()
+                 (when-let* ((form (omacs-layout-test--form session)))
+                   (get-buffer-window form)))))
+      ;; The form is on screen; the cursor and the code buffer are untouched,
+      ;; and the echo area names the way in.
+      (should (eq (selected-window) code))
+      (should (eq (window-buffer code) source))
+      (should (omacs-layout-test--told-how-to-answer-p messages))
+      (let ((form (omacs-layout-test--form session)))
+        (call-interactively #'omacs-respond)
+        (should (eq (window-buffer (selected-window)) form))))))
+
+(ert-deftest omacs-window-question-waits-while-the-reader-is-in-another-popup ()
+  (omacs-layout-test--with-session
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (omacs-show-conversation session 'left)
+    (let ((files (omacs-window-test--buffer "question-popup" 'files)))
+      (unwind-protect
+          (let ((popup (omacs-display-auxiliary files)))
+            (with-current-buffer files
+              (setq-local omacs-buffer-session session))
+            (omacs-layout-test--with-question messages
+              (omacs-layout-test--question session "question-in-popup")
+              (should (omacs-test-wait-until
+                       (lambda () (omacs-layout-test--told-how-to-answer-p messages))))
+              ;; The popup keeps its buffer and the cursor; the question waits
+              ;; on its card until it is asked for.
+              (should (eq (selected-window) popup))
+              (should (eq (window-buffer popup) files))
+              (should-not (omacs-layout-test--form session))
+              (call-interactively #'omacs-respond)
+              (should (omacs-layout-test--form session))
+              (should (eq (window-buffer (selected-window))
+                          (omacs-layout-test--form session)))))
+        (kill-buffer files)))))
+
+(ert-deftest omacs-window-questions-open-their-forms-one-at-a-time ()
+  (omacs-layout-test--with-session
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (omacs-show-conversation session 'left)
+    (select-window code)
+    (omacs-layout-test--with-question messages
+      (omacs-layout-test--question session "first-question")
+      (should (omacs-test-wait-until
+               (lambda ()
+                 (when-let* ((form (omacs-layout-test--form session)))
+                   (get-buffer-window form)))))
+      (let ((first (omacs-layout-test--form session)))
+        ;; A second question waits while the form of the first is on screen.
+        (setq messages nil)
+        (omacs-layout-test--question session "second-question")
+        (should (omacs-test-wait-until
+                 (lambda () (omacs-layout-test--told-how-to-answer-p messages))))
+        (should (get-buffer-window first))
+        (should-not (omacs-dialog-request-buffer (cadr (omacs-dialog-requests session))))
+        ;; The first form closed, the second opens without a key.
+        (with-current-buffer first
+          (cl-letf (((symbol-function 'yes-or-no-p) #'always))
+            (call-interactively #'omacs-form-cancel)))
+        (should-not (buffer-live-p first))
+        (should (omacs-test-wait-until
+                 (lambda ()
+                   (when-let* ((second (omacs-layout-test--form session)))
+                     (get-buffer-window second)))))
+        (should (eq (selected-window) code))
+        (should (eq (window-buffer code) source))))))
+
 (ert-deftest omacs-window-pair-streaming-does-not-steal-code-focus ()
   (omacs-layout-test--with-session
     (let ((transcript (car (omacs-show-conversation session 'left))))

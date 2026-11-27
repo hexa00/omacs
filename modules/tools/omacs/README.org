@@ -84,6 +84,8 @@ There are no =:tools omacs= flags. The module uses Doom's Emacs bindings
   in =local.el= or Customize. Changes take effect when opening a new pair.
   Use =right= beside a file tree on the left. The session tree, todo editor,
   and request forms (including questions from =ask=) open at the bottom.
+  A question opens its form by itself; the form takes the cursor only when
+  the cursor is in that conversation, and =C-c j RET= goes to it otherwise.
   Ordinary popup quit keeps editable todo and request buffers open. Review
   and sub-agent transcripts stay in code windows even with =(popup +all)=.
   The layout =here= uses ordinary windows.

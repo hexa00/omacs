@@ -834,11 +834,13 @@ class Live:
         before = len(self.wire())
         self.prompt('Ask me which database to use, with the ask tool. Use one required text input named database, with no default value.')
         self.until(lambda s: any(r.get('method') == 'form'
-                                  for r in self.incoming('extension_ui_request', before))
-                   and '[Answer…]' in window(s, 'transcript').get('text', ''),
-                   'ask did not show an answerable request card', 50, 'ask-card')
-        self.keys('C-c', 'j', 'RET')
-        self.until(lambda s: selected(s)['kind'] == 'form', 'ask did not open and select a form', 50, 'form')
+                                  for r in self.incoming('extension_ui_request', before)),
+                   'ask did not send a form request', 50, 'ask-request')
+        # No key: the prompt was sent from the composer, so the form takes the cursor itself.
+        state = self.until(lambda s: selected(s)['kind'] == 'form' and s,
+                           'the form did not open by itself with the cursor', 50, 'form')
+        expect('[Answer…]' not in window(state, 'transcript').get('text', ''),
+               'the request card still offers [Answer…]')
         self.keys('C-c', 'C-c')
         self.until(lambda s: selected(s)['kind'] == 'form'
                    and 'Required' in (selected(s)['validation'] or s['message'] or ''),
@@ -847,6 +849,8 @@ class Live:
         self.navigate('(omacs-live--form-field "database")')
         self.text('SQLite')
         self.keys('C-c', 'C-c')
+        self.until(lambda s: not any(w['kind'] == 'form' for w in s['windows']),
+                   'submitted form stayed open', label='form-closed')
         self.settled_after(before, 'valid-form')
         replies = self.outgoing('extension_ui_response', before)
         expect(any((frame.get('data') or {}).get('database') == 'SQLite' for frame in replies),

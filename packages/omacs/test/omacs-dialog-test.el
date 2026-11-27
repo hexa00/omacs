@@ -293,6 +293,16 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
   (with-current-buffer buffer
     (call-interactively (key-binding (kbd key)))))
 
+(defun omacs-dialog-test--form (session)
+  "Return the form that opened by itself for SESSION's oldest request."
+  (let (form)
+    (should (omacs-test-wait-until
+             (lambda ()
+               (when-let* ((request (car (omacs-dialog-requests session))))
+                 (setq form (omacs-dialog-request-buffer request))
+                 (and (buffer-live-p form) (get-buffer-window form))))))
+    form))
+
 (defun omacs-dialog-test--form-view (name)
   (seq-find (lambda (view)
               (equal name (omacs-form--field-name (omacs-form--control-view-field view))))
@@ -323,13 +333,17 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
         (unwind-protect
             (cl-loop for prompt in prompts for cancel in '(nil t) do
                      (let ((ticket (omacs-session-prompt session (gethash "message" prompt)))
-                           form)
+                           form origin)
                        (unwind-protect
                            (save-window-excursion
                              (omacs-dialog-test--wait session)
                              (should (string-search "Choose" (omacs-dialog-test--text transcript)))
-                             (omacs-dialog-test--press transcript "[Answer…]")
-                             (setq form (window-buffer (selected-window)))
+                             (setq origin (selected-window))
+                             ;; The form comes up by itself, and the cursor stays
+                             ;; in this window outside the conversation.
+                             (setq form (omacs-dialog-test--form session))
+                             (should (eq (selected-window) origin))
+                             (should-not (omacs-dialog-test--button transcript "[Answer…]"))
                              (with-current-buffer form
                                (should (eq major-mode 'omacs-form-mode))
                                (should (eq omacs-buffer-session session))
@@ -344,6 +358,10 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                                  (omacs-dialog-test--form-text "text" "hello")
                                  (omacs-dialog-test--form-text "count" "3")
                                  (omacs-dialog-test--aux-key form "C-c C-c")))
+                             ;; Submitting and cancelling both close the form
+                             ;; and give the selection back.
+                             (should-not (buffer-live-p form))
+                             (should (eq (selected-window) origin))
                              (omacs-dialog-test--settled session ticket (if cancel 'aborted 'completed)))
                          (when (buffer-live-p form) (kill-buffer form)))))
           (kill-buffer transcript)))
@@ -408,9 +426,8 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                               (omacs-dialog-test--aux-key aux (if cancel "C-c C-k" "C-c C-c")))
                              ("ask"
                               (should (string-search "Choice?" text))
-                              (should (omacs-dialog-test--button buffer "[Cancel]"))
-                              (omacs-dialog-test--press buffer "[Answer…]")
-                              (setq aux (window-buffer (selected-window)))
+                              (should-not (omacs-dialog-test--button buffer "[Answer…]"))
+                              (setq aux (omacs-dialog-test--form session))
                               (push aux aux-buffers)
                               (with-current-buffer aux
                                 (should (eq major-mode 'omacs-form-mode))
@@ -424,14 +441,13 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                                            (should (equal prompt "Cancel this question dialog? "))
                                            t)))
                                 (omacs-dialog-test--aux-key aux (if cancel "C-c C-k" "C-c C-c")))
-                              (should (buffer-local-value 'buffer-read-only aux)))
+                              (should-not (buffer-live-p aux)))
                              ("form"
+                              (setq aux (omacs-dialog-test--form session))
+                              (push aux aux-buffers)
                               (if cancel
                                   (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
-                                    (omacs-dialog-test--press buffer "[Cancel]"))
-                                (omacs-dialog-test--press buffer "[Answer…]")
-                                (setq aux (window-buffer (selected-window)))
-                                (push aux aux-buffers)
+                                    (omacs-dialog-test--aux-key aux "C-c C-k"))
                                 (with-current-buffer aux (omacs-dialog-test--form-text "s" "host form"))
                                 (omacs-dialog-test--aux-key aux "C-c C-c"))))))
                 (let ((responses (mapcar #'copy-hash-table expected)))
@@ -490,8 +506,9 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                   (let ((text (omacs-dialog-test--text transcript)))
                     (should (string-search "Choice?" text))
                     (should-not (string-search "Which extras?" text)))
-                  (omacs-dialog-test--press transcript "[Answer…]")
-                  (setq aux (window-buffer (selected-window)))
+                  ;; The form is up, and the cursor is still where it was.
+                  (setq aux (omacs-dialog-test--form session))
+                  (should (eq (window-buffer (selected-window)) outside))
                   (with-current-buffer aux
                     (should (string-match-p "Header: Choice?\\(.\\|\n\\)*Which extras?" (buffer-string)))
                     (should (string-search "[ ]  <Z> (recommended)" (buffer-string)))
@@ -505,29 +522,59 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                    (list (omacs-dialog-test--response
                           ask :answers [(:id "q" :selectedOptions ["B"])
                                         (:id "extras" :selectedOptions ["X & Y" "<Z>"] :customInput "One more")])))
-                  (should (buffer-local-value 'buffer-read-only aux))
+                  (should-not (buffer-live-p aux))
                   (should-not (omacs-dialog-requests session)))
               (when (buffer-live-p aux) (kill-buffer aux))
               (kill-buffer transcript))))))))
 
-(ert-deftest omacs-dialog-replays-cancelling-an-ask-from-its-card ()
+(ert-deftest omacs-dialog-replays-cancelling-an-ask-in-its-form ()
   (let ((ask (omacs-dialog-test--copy (omacs-dialog-test--request "host-ui-ui-rpc-ui.jsonl" "ask")
                                      "timeout" 30000)))
     (omacs-dialog-test--with-script (fixture (list (cons "in" ask)))
       (omacs-test-with-session (session fixture)
         (let ((transcript (omacs-transcript-buffer session t)))
           (unwind-protect
-              (progn
+              (save-window-excursion
                 (omacs-dialog-test--release-script session)
                 (omacs-dialog-test--wait session)
-                (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) nil)))
-                  (omacs-dialog-test--press transcript "[Cancel]"))
-                (should (omacs-dialog-test--button transcript "[Answer…]"))
-                (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
-                  (omacs-dialog-test--press transcript "[Cancel]"))
-                (omacs-dialog-test--replies (list (omacs-dialog-test--response ask :cancelled t)))
-                (should-not (omacs-dialog-test--button transcript "[Answer…]"))
-                (should-not (omacs-dialog-requests session)))
+                (let ((form (omacs-dialog-test--form session)))
+                  (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) nil)))
+                    (omacs-dialog-test--aux-key form "C-c C-k"))
+                  (should (get-buffer-window form))
+                  (should (omacs-dialog-requests session))
+                  (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+                    (omacs-dialog-test--aux-key form "C-c C-k"))
+                  (omacs-dialog-test--replies (list (omacs-dialog-test--response ask :cancelled t)))
+                  (should-not (buffer-live-p form))
+                  (should-not (omacs-dialog-requests session))))
+            (kill-buffer transcript)))))))
+
+(ert-deftest omacs-dialog-shows-a-dismissed-ask-form-again-from-its-card ()
+  (let ((ask (omacs-dialog-test--copy (omacs-dialog-test--request "host-ui-ui-rpc-ui.jsonl" "ask")
+                                     "timeout" 30000)))
+    (omacs-dialog-test--with-script (fixture (list (cons "in" ask)))
+      (omacs-test-with-session (session fixture)
+        (let ((transcript (omacs-transcript-buffer session t))
+              form)
+          (unwind-protect
+              (save-window-excursion
+                (omacs-dialog-test--release-script session)
+                (omacs-dialog-test--wait session)
+                (setq form (omacs-dialog-test--form session))
+                (with-current-buffer form
+                  (omacs-dialog-test--ask-text "q" "Half an answer"))
+                (delete-window (get-buffer-window form))
+                ;; RET on the card brings the same form back, with what was typed.
+                (omacs-transcript-flush transcript)
+                (with-current-buffer transcript
+                  (goto-char (point-min))
+                  (should (search-forward "Choice?" nil t))
+                  (call-interactively (key-binding (kbd "RET"))))
+                (should (eq (window-buffer (selected-window)) form))
+                (with-current-buffer form
+                  (should (string-search "Half an answer" (buffer-string)))))
+            (when (buffer-live-p form)
+              (kill-buffer form))
             (kill-buffer transcript)))))))
 
 (ert-deftest omacs-dialog-replays-ask-expiry-without-sending-partial-answer ()
@@ -548,9 +595,10 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                   (save-window-excursion
                     (omacs-dialog-test--release-script session)
                     (omacs-dialog-test--wait session)
-                    (should (string-match-p "[0-9]+s left" (omacs-dialog-test--text transcript)))
-                    (omacs-dialog-test--press transcript "[Answer…]")
-                    (setq aux (window-buffer (selected-window)))
+                    (let ((text (omacs-dialog-test--text transcript)))
+                      (should (string-match-p "[0-9]+s left" text))
+                      (should (string-search "RET shows the form" text)))
+                    (setq aux (omacs-dialog-test--form session))
                     (with-current-buffer aux (omacs-dialog-test--ask-text "q" "Partial"))
                     (when remote (omacs-session-request session "abort"))
                     (omacs-dialog-test--wait session 0)
@@ -559,8 +607,8 @@ Each entry in APPROVALS holds the call id, title detail and optional completed c
                       (should (string-prefix-p reason (buffer-string)))
                       (should-error (omacs-dialog-test--aux-key aux "C-c C-c") :type 'user-error))
                     (should (string-search (concat "Expired: " reason) (omacs-dialog-test--text transcript)))
-                    (should-not (omacs-dialog-test--button transcript "[Answer…]"))
-                    (should-not (omacs-dialog-test--button transcript "[Cancel]"))
+                    ;; An expired card no longer offers its form.
+                    (should-not (string-search "RET shows the form" (omacs-dialog-test--text transcript)))
                     (let (received)
                       (omacs-session-request session "get_state" nil :then (lambda (&rest _) (setq received t)))
                       (should (omacs-test-wait-until (lambda () received))))

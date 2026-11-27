@@ -26,6 +26,8 @@
 ;; answer requests by command.  `omacs-edit-mode' edits a single editor reply.
 ;; `omacs-dialog-approval-description' names the pending approval in a menu.
 ;; The session's `dialog' change event announces arrival and resolution.
+;; A question that is answered in a form (`form', `ask') opens that form
+;; when it arrives; every other request waits on its card.
 
 ;;; Code:
 
@@ -41,7 +43,8 @@
 (declare-function omacs-transcript-buffer "omacs-transcript" (session &optional create))
 (defvar omacs-transcript-header-functions)
 (declare-function omacs-composer-set-text "omacs-composer" (session text))
-(declare-function omacs-display-auxiliary "omacs" (buffer))
+(declare-function omacs-display-auxiliary "omacs" (buffer &optional no-select))
+(declare-function omacs-close-auxiliary "omacs" (buffer))
 (declare-function omacs-show-conversation "omacs" (session &optional layout))
 
 (cl-defstruct (omacs-dialog-request (:constructor omacs-dialog--make-request))
@@ -71,6 +74,10 @@
 
 (defun omacs-dialog--method (request)
   (omacs-get (omacs-dialog-request-frame request) "method"))
+
+(defun omacs-dialog--form-p (request)
+  "Return non-nil if REQUEST is answered in a form buffer."
+  (member (omacs-dialog--method request) '("form" "ask")))
 
 (defun omacs-dialog--options (request)
   (omacs-get (omacs-dialog-request-frame request) "options"))
@@ -273,7 +280,10 @@
       (omacs-session-notify session 'tool-call call))
      (t (omacs-transcript-remove (omacs-session-transcript-buffer session)
                                  (omacs-dialog--element-id request))))
-    (omacs-session-notify session 'dialog request)))
+    (omacs-session-notify session 'dialog request)
+    (when (omacs-dialog--form-p request)
+      ;; Its form leaves the screen: the turn of a question that waited for it.
+      (run-at-time 0 nil #'omacs-dialog--open-next-form))))
 
 (defun omacs-dialog--expired-p (request)
   (when-let* ((deadline (omacs-dialog-request-deadline request)))
@@ -368,15 +378,17 @@
        (insert (omacs-dialog--action-button request "[Answer…]") "   "
                (omacs-dialog--button request "[Cancel]" (lambda (_) (omacs-dialog--cancel request)))))
       ("editor" (insert (omacs-dialog--action-button request "[Edit…]")))
+      ;; A form opens by itself; the card only says how to get back to it.
       ((or "form" "ask")
-       (insert (omacs-dialog--action-button request "[Answer…]") "   "
-               (omacs-dialog--button request "[Cancel]"
-                                     (lambda (_) (omacs-dialog--cancel-form request))))))
-    (cond
-     ((omacs-dialog-request-reason request)
-      (insert (propertize (concat "   Expired: " (omacs-dialog-request-reason request)) 'face 'shadow)))
-     (seconds
-      (insert (propertize (format "   %ds left" seconds) 'face 'shadow))))
+       (when (eq (omacs-dialog-request-state request) 'open)
+         (insert (propertize "RET shows the form" 'face 'shadow)))))
+    (let ((gap (if (bolp) "" "   ")))
+      (cond
+       ((omacs-dialog-request-reason request)
+        (insert (propertize (concat gap "Expired: " (omacs-dialog-request-reason request))
+                            'face 'shadow)))
+       (seconds
+        (insert (propertize (format "%s%ds left" gap seconds) 'face 'shadow)))))
     (insert "\n")
     (put-text-property beg (point) 'omacs-dialog-request request)))
 
@@ -467,6 +479,53 @@
       (message "%s: %s (omacs-respond)" (omacs-session-label session)
                (omacs-dialog--first-line (omacs-dialog-request-title request))))))
 
+(defun omacs-dialog--form-shown-p (request)
+  "Return non-nil if the form of REQUEST is in a window."
+  (let ((buffer (omacs-dialog-request-buffer request)))
+    (and (buffer-live-p buffer) (get-buffer-window buffer t))))
+
+(defun omacs-dialog--waiting-forms ()
+  "Return the open requests of every session that are answered in a form.
+Within a session the oldest comes first."
+  (seq-filter (lambda (request)
+                (and (omacs-dialog--form-p request)
+                     (eq (omacs-dialog-request-state request) 'open)))
+              (seq-mapcat #'omacs-dialog-requests (omacs-sessions))))
+
+(defun omacs-dialog--open-form (request)
+  "Show the form of REQUEST without waiting to be asked for it.
+Give it the cursor when the user is in the conversation that asks.
+Elsewhere show it and say how to reach it: output never takes the cursor
+out of a code window.  Leave the request to its card while the user is in
+another popup of omacs, whose window the form could take, and while the
+form of another question is on screen: forms come one at a time."
+  (when (omacs-dialog--open-p request)
+    (let* ((session (omacs-dialog-request-session request))
+           (selected (window-buffer (selected-window)))
+           (kind (buffer-local-value 'omacs-buffer-kind selected))
+           (conversation (memq kind '(transcript composer)))
+           (here (and conversation
+                      (eq (buffer-local-value 'omacs-buffer-session selected) session)))
+           (free (and (or conversation (not (omacs-conversation-buffer-p selected)))
+                      (not (cl-some (lambda (other)
+                                      (and (not (eq other request))
+                                           (omacs-dialog--form-shown-p other)))
+                                    (omacs-dialog--waiting-forms))))))
+      (when free
+        (omacs-dialog--show-editor request 'form #'omacs-dialog--form-buffer (not here)))
+      (unless (and free here)
+        ;; The question is text from omp: only the key goes through substitution.
+        (message "%s asks: %s (%s to answer)"
+                 (omacs-session-label session)
+                 (omacs-dialog--first-line (omacs-dialog-request-title request))
+                 (substitute-command-keys "\\[omacs-respond]"))))))
+
+(defun omacs-dialog--open-next-form ()
+  "Show the form of the oldest question that has none on screen."
+  (when-let* ((request (seq-find (lambda (request) (not (omacs-dialog--form-shown-p request)))
+                                 (omacs-dialog--waiting-forms))))
+    (omacs-dialog--open-form request)))
+
 (defun omacs-dialog--new (session frame)
   (let* ((title (omacs-dialog--title frame))
          (tool (omacs-dialog--approval-tool frame))
@@ -485,7 +544,10 @@
     (when (omacs-dialog-request-deadline request)
       (setf (omacs-dialog-request-timer request)
             (run-at-time (min 1 (/ timeout 1000.0)) nil #'omacs-dialog--tick request)))
-    (omacs-dialog--attention session request)
+    (if (omacs-dialog--form-p request)
+        ;; From the event loop: a process filter must not change windows.
+        (run-at-time 0 nil #'omacs-dialog--open-form request)
+      (omacs-dialog--attention session request))
     (omacs-session-notify session 'dialog request)))
 
 (defun omacs-dialog--frame (session frame)
@@ -597,16 +659,6 @@
             (clear-string secret)))
       (omacs-dialog--send request (list :value (read-string prompt nil t))))))
 
-(defun omacs-dialog--cancel-form (request)
-  (when (omacs-dialog--open-p request)
-    (let ((buffer (omacs-dialog-request-buffer request)))
-      (if (buffer-live-p buffer)
-          (with-current-buffer buffer (omacs-form-cancel))
-        (when (yes-or-no-p (if (equal (omacs-dialog--method request) "ask")
-                               "Cancel this question dialog? "
-                             "Cancel this form and abort the agent's run? "))
-          (omacs-dialog--cancel request))))))
-
 (defun omacs-dialog--form-buffer (request)
   (let ((frame (omacs-dialog-request-frame request))
         (ask (equal (omacs-dialog--method request) "ask")))
@@ -630,7 +682,7 @@
       (set-buffer-modified-p nil))
     buffer))
 
-(defun omacs-dialog--show-editor (request kind create)
+(defun omacs-dialog--show-editor (request kind create &optional no-select)
   (let ((session (omacs-dialog-request-session request))
         (buffer (omacs-dialog-request-buffer request)))
     (unless (buffer-live-p buffer)
@@ -640,20 +692,20 @@
         (setq-local omacs-buffer-session session)
         (setq-local omacs-buffer-kind kind)
         (setq default-directory (omacs-session-cwd session))))
-    (omacs-display-auxiliary buffer)))
+    (omacs-display-auxiliary buffer no-select)))
 
 (defun omacs-dialog--edit-submit ()
   "Submit the text of the current editor dialog."
   (interactive)
   (let ((text (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
     (when (omacs-dialog--send omacs-dialog--edit-request (list :value text))
-      (kill-buffer (current-buffer)))))
+      (omacs-close-auxiliary (current-buffer)))))
 
 (defun omacs-dialog--edit-cancel ()
   "Cancel the current editor dialog."
   (interactive)
   (when (omacs-dialog--cancel omacs-dialog--edit-request)
-    (kill-buffer (current-buffer))))
+    (omacs-close-auxiliary (current-buffer))))
 
 (defvar-keymap omacs-edit-mode-map
   "C-c C-c" #'omacs-dialog--edit-submit

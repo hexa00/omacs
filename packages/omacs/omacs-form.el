@@ -24,7 +24,8 @@
 ;; extracts a transcript caption.  `omacs-form-open' and `omacs-form-open-ask'
 ;; return undisplayed buffers with answer and cancel callbacks.
 ;; `omacs-form-expire' freezes a pending form without answering it.
-;; `omacs-form-mode' supplies `omacs-form-submit' and `omacs-form-cancel'.
+;; `omacs-form-mode' supplies `omacs-form-submit' and `omacs-form-cancel',
+;; each of which closes the buffer once its callback accepted.
 ;;
 ;; Wire semantics come from omp's html-form/parse.ts and data.ts.  We show
 ;; image descriptions only, and deliberately fall back for mixed same-name
@@ -1256,8 +1257,8 @@ or branch combinations that can backtrack excessively are left unchecked."
   "Return a new buffer NAME showing HTML without displaying the buffer.
 ON-SUBMIT receives a hash table of form data, ready for JSON
 serialization.  It must consume password strings before returning;
-they are wiped if the form seals.  ON-CANCEL is called on confirmed
-cancellation.  A callback must return non-nil to seal the form.
+they are wiped when the form closes.  ON-CANCEL is called on confirmed
+cancellation.  A callback must return non-nil to close the form.
 Unusable forms offer source and cancellation only."
   (omacs-form--open (omacs-form-parse html) name on-submit on-cancel nil html))
 
@@ -1284,7 +1285,7 @@ Unusable forms offer source and cancellation only."
   "Return a new buffer NAME showing RPC QUESTIONS without displaying it.
 ON-SUBMIT receives a vector of wire answers in question order.
 ON-CANCEL is called without arguments on confirmed cancellation.
-A callback must return non-nil to seal the dialog."
+A callback must return non-nil to close the dialog."
   (let* ((fields (mapcar #'omacs-form--ask-field questions))
          (form (omacs-form--model-create :fields fields
                                          :blocks (mapcar (lambda (field) (list 'field field)) fields))))
@@ -1447,8 +1448,16 @@ over errors with a shared name's answer shape."
   (unless (eq omacs-form--state 'open)
     (user-error "This form is no longer pending")))
 
+(defun omacs-form--close (state notice)
+  "Seal the form as STATE with NOTICE, then close its buffer.
+The seal comes first, so that a form whose buffer something keeps alive
+cannot answer twice."
+  (omacs-form--seal state notice)
+  (omacs-close-auxiliary (current-buffer))
+  (message "%s" notice))
+
 (defun omacs-form-submit ()
-  "Validate this form and submit its answer once."
+  "Validate this form, submit its answer once, and close it."
   (interactive)
   (omacs-form--check-open)
   (unless omacs-form--model
@@ -1465,10 +1474,10 @@ over errors with a shared name's answer shape."
           (user-error "%s" (cdr problem)))
       (when (and omacs-form--on-submit (funcall omacs-form--on-submit data)
                  (eq omacs-form--state 'open))
-        (omacs-form--seal 'submitted (if omacs-form--ask-p "Answers submitted" "Form submitted"))))))
+        (omacs-form--close 'submitted (if omacs-form--ask-p "Answers submitted" "Form submitted"))))))
 
 (defun omacs-form-cancel ()
-  "Ask for confirmation, then cancel this form or question dialog."
+  "Ask for confirmation, then cancel this form or question dialog and close it."
   (interactive)
   (omacs-form--check-open)
   (when (yes-or-no-p (if omacs-form--ask-p "Cancel this question dialog? "
@@ -1476,7 +1485,7 @@ over errors with a shared name's answer shape."
     (omacs-form--check-open)
     (when (and omacs-form--on-cancel (funcall omacs-form--on-cancel)
                (eq omacs-form--state 'open))
-      (omacs-form--seal 'cancelled (if omacs-form--ask-p "Question dialog cancelled" "Form cancelled")))))
+      (omacs-form--close 'cancelled (if omacs-form--ask-p "Question dialog cancelled" "Form cancelled")))))
 
 (defun omacs-form-expire (buffer reason)
   "Make a pending form BUFFER read-only and show REASON at the top.

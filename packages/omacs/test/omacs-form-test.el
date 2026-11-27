@@ -121,6 +121,7 @@
                 (omacs-form-test--set (omacs-form-test--entry "count") (number-to-string (gethash "count" data)))
                 (omacs-form-submit)
                 (omacs-form-test--same-data answer data)
+                (should-not (buffer-live-p buffer))
                 (cl-incf accepted))
             (should (gethash "cancelled" reply))
             (should (gethash "isError" result))
@@ -130,6 +131,7 @@
               (omacs-form-cancel))
             (should cancelled)
             (should-not answer)
+            (should-not (buffer-live-p buffer))
             (cl-incf aborted)))))
     (should (= accepted 1))
     (should (= aborted 1))))
@@ -368,7 +370,7 @@
                            (should (equal (omacs-form--field-value field) secret))
                            (omacs-form-test--no-password-leak secret)
                            (execute-kbd-macro (kbd "C-c C-c"))
-                           (should buffer-read-only)
+                           (should-not (buffer-live-p buffer))
                            (should (string-empty-p (omacs-form--field-value field)))
                            (should (omacs-test-wait-until
                                     (lambda () (>= (length (omacs-test-received "extension_ui_response")) index))))
@@ -434,9 +436,11 @@
             ('kill (should (kill-buffer buffer))))
           (should (omacs-form-test--password-wiped-p secret))
           (should (string-empty-p (omacs-form--field-value field))))
-        (unless (eq action 'kill)
-          (should buffer-read-only)
-          (omacs-form-test--no-password-leak "updated-sécret🔑"))))))
+        (if (eq action 'expire)
+            (progn
+              (should buffer-read-only)
+              (omacs-form-test--no-password-leak "updated-sécret🔑"))
+          (should-not (buffer-live-p buffer)))))))
 
 (ert-deftest omacs-form-password-input-returning-after-expiry-is-discarded ()
   (omacs-form-test--with "<form><input type=password name=p></form>"
@@ -451,17 +455,16 @@
       (should buffer-read-only)
       (should-not answer))))
 
-(ert-deftest omacs-form-refused-answer-remains-editable-and-retryable ()
+(ert-deftest omacs-form-refused-answer-stays-open-and-accepted-one-closes ()
   (omacs-form-test--with "<form><input name=x value=answer></form>"
     (let ((submit omacs-form--on-submit))
       (setq omacs-form--on-submit (lambda (_) nil))
       (omacs-form-submit)
+      (should (buffer-live-p buffer))
       (should-not buffer-read-only)
-      (should-not (string-search "Form submitted" (buffer-string)))
       (setq omacs-form--on-submit submit)
       (omacs-form-submit)
-      (should buffer-read-only)
-      (should (string-prefix-p "Form submitted\n" (buffer-string)))
+      (should-not (buffer-live-p buffer))
       (should (equal (gethash "x" answer) "answer")))))
 
 (ert-deftest omacs-form-boolean-attribute-pass-preserves-values-and-raw-elements ()
@@ -517,7 +520,7 @@
         (execute-kbd-macro (kbd "C-c C-c"))
         (should (equal (gethash "notes" answer) "two\nthree"))
         (should (equal (gethash "choice" answer) "x"))
-        (should-error (omacs-form-submit) :type 'user-error)))))
+        (should-not (buffer-live-p buffer))))))
 
 (ert-deftest omacs-form-fallback-offers-only-explicit-cancellation ()
   (dolist (html '("not a form" "<form><input type=file name=upload></form>"
@@ -536,6 +539,7 @@
         (let ((button (car omacs-form--widgets)))
           (widget-apply-action button)))
       (should cancelled)
+      (should-not (buffer-live-p buffer))
       (should-not answer))))
 
 (ert-deftest omacs-form-fallback-masks-password-values-without-changing-source ()

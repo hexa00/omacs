@@ -24,7 +24,8 @@
 ;; `omacs-log' and `omacs-log-debug' from the individual modules.
 ;; `omacs-toggle' and `omacs-here' open the conversation.  Other modules
 ;; use `omacs-show-conversation', `omacs-hide-conversation',
-;; `omacs-conversation-windows' and `omacs-display-auxiliary'.
+;; `omacs-conversation-windows', `omacs-display-auxiliary' and
+;; `omacs-close-auxiliary'.
 ;; `omacs-modeline-mode' enables the optional global status segment.
 
 ;;; Code:
@@ -686,18 +687,33 @@ With LAYOUT use that layout; otherwise keep an intact pair or use
   (let ((session (or omacs-buffer-session (omacs-ensure-session))))
     (select-window (cdr (omacs-show-conversation session 'here)))))
 
-(defun omacs-display-auxiliary (buffer)
-  "Display and select auxiliary BUFFER in a small bottom popup."
-  (let* ((kind (buffer-local-value 'omacs-buffer-kind buffer))
+(defun omacs-display-auxiliary (buffer &optional no-select)
+  "Display and select auxiliary BUFFER in a small bottom popup.
+With NO-SELECT, leave the cursor in the window that has it."
+  (let* ((origin (selected-window))
+         (kind (buffer-local-value 'omacs-buffer-kind buffer))
          (height (if (memq kind '(form edit)) 0.4 0.3))
          (window (display-buffer
                   buffer
                   `((display-buffer-reuse-window omacs--display-new-side display-buffer-no-window)
                     (allow-no-window . t) (side . bottom) (window-height . ,height)))))
     (when (window-live-p window)
-      (select-window window)
+      (cond
+       ((not no-select) (select-window window))
+       ;; A display rule may have selected the popup, as Doom's rules do.
+       ((window-live-p origin) (select-window origin)))
       (run-hook-with-args 'omacs-auxiliary-display-functions window))
     window))
+
+(defun omacs-close-auxiliary (buffer)
+  "Kill auxiliary BUFFER and give back the window that shows it.
+Select the window that was selected when BUFFER was displayed.  Killing
+the buffer alone would leave that choice to Emacs, which skips windows
+marked `no-other-window', as Doom marks the conversation."
+  (let ((window (get-buffer-window buffer t)))
+    (if window
+        (quit-restore-window window 'kill)
+      (kill-buffer buffer))))
 
 (defun omacs-modeline-string ()
   "Return a global segment counting working sessions and user requests.
