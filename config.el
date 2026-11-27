@@ -45,5 +45,23 @@ DIRECTION is `left', `right', `above' or `below'."
       :desc "Window above"        "<up>"    #'my/window-up
       :desc "Window below"        "<down>"  #'my/window-down)
 
+;; Markdown reads like Org: markup hidden (`C-c l t m' shows it again), lists
+;; drawn with bullets, local images inline, and headings in Org's per-level
+;; outline colors.  TAB folds the heading at point, S-TAB cycles the buffer.
+(setq-default markdown-hide-markup t)
+(setq markdown-max-image-size '(800 . 600))
+(add-hook! 'markdown-mode-hook
+  (defun my/markdown-show-images-h ()
+    "Show inline images, unless this frame can't display them (a terminal)."
+    (when (display-images-p)
+      (markdown-display-inline-images))))
+(custom-set-faces!
+  '(markdown-header-face-1 :inherit (outline-1 bold))
+  '(markdown-header-face-2 :inherit (outline-2 bold))
+  '(markdown-header-face-3 :inherit (outline-3 bold))
+  '(markdown-header-face-4 :inherit (outline-4 bold))
+  '(markdown-header-face-5 :inherit (outline-5 bold))
+  '(markdown-header-face-6 :inherit (outline-6 bold)))
+
 (when (file-exists-p (expand-file-name "local.el" doom-user-dir))
   (load! "local.el"))
