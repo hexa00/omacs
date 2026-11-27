@@ -1,0 +1,18 @@
+#!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+
+if [ "${1-}" = --version ]; then
+    printf 'omp/19.1.1\n'
+    exit 0
+fi
+
+dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+# -Q batch replay neither reads nor writes an init directory.  Give it an
+# unusable path outside HOME so even SIGKILL or a failed exec leaves no files.
+OMACS_FAKE_RUN=1
+export OMACS_FAKE_RUN
+exec "${OMACS_FAKE_EMACS:-emacs}" -Q --batch \
+    --init-directory /dev/null/omacs-replay-init \
+    -l "$dir/omacs-fake-omp.el" -- "$@"

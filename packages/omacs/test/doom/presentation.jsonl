@@ -1,0 +1,11 @@
+{"t":0,"dir":"meta","frame":{"source":"Doom presentation test: a long user message with an abort gate"}}
+{"t":0,"dir":"in","frame":{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],"maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864,"supportsBashExcludeFromContext":true}}
+{"t":0,"dir":"out","frame":{"type":"prompt","id":"test-prompt"}}
+{"t":0,"dir":"in","frame":{"type":"response","id":"test-prompt","command":"prompt","success":true,"data":{}}}
+{"t":0,"dir":"in","frame":{"type":"agent_start"}}
+{"t":0,"dir":"in","frame":{"type":"message_start","messageId":"test-user","message":{"role":"user","content":"This is one long user message in the conversation pane. The words in the middle must stay visible because the transcript wraps the line, and this is the end of the same message."}}}
+{"t":0,"dir":"in","frame":{"type":"message_end","messageId":"test-user","message":{"role":"user","content":"This is one long user message in the conversation pane. The words in the middle must stay visible because the transcript wraps the line, and this is the end of the same message."}}}
+{"t":0,"dir":"out","frame":{"type":"abort_and_restore_queue","id":"test-abort"}}
+{"t":0,"dir":"in","frame":{"type":"agent_end","messages":[],"isTerminal":true,"yielded":true}}
+{"t":0,"dir":"in","frame":{"type":"response","id":"test-abort","command":"abort_and_restore_queue","success":true,"data":{"steering":[{"text":"restored by the fake"}],"followUp":[]}}}
+{"t":0,"dir":"in","frame":{"type":"session_settled"}}

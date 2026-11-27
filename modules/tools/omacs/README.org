@@ -1,0 +1,110 @@
+#+title: :tools omacs
+
+This module integrates omacs, the Emacs frontend for
+[[https://github.com/can1357/oh-my-pi][oh-my-pi]], with Doom. It installs omacs
+from this checkout, uses Doom's project root (or the buffer's directory outside
+a project), and puts the lazily loaded command map on the non-Evil leader at
+=C-c j=.
+
+* Setup
+The supplied =init.el= enables =:tools omacs= without Evil. Run =bin/setup= to
+install the pinned Doom version, then start Emacs as
+usual. On another machine, =git pull= followed by =bin/setup= syncs Doom and
+rebuilds the local omacs package when its source changes.
+
+If you run Doom directly, =doom sync= picks up module changes and rebuilds
+the linked omacs package when its source changes, including new files and
+autoloads. Ordinary edits to linked source are also picked up on restart.
+
+The module requires Emacs 30.1 or newer with libxml2 and omp 19.1.0 or newer on
+=PATH=. Run =doom doctor= to check this and the availability of =git= and =diff=.
+The module doctor only runs =omp --version=; it does not start an agent.
+On a first terminal install Doom asks whether to record the shell environment
+for desktop launches. =OMACS_SETUP_NO_ENV=1= and noninteractive installs skip
+the question. To record it later, run =doom sync --env= from a clean login
+shell. You can also set =omacs-omp-program= to an absolute path in =local.el=;
+the doctor checks =PATH=, not that setting.
+
+* Use
+=C-c j c= opens the project conversation, selects its composer from a code
+window, or hides it when pressed inside. =C-c j C= puts the pair in the
+selected window. =C-c l= opens the same command map in omacs modes. Use
+=C-c j .= for the menu, =C-c j l= for changed files, =C-c j d= for review,
+=C-c j h= for the session tree, =C-c j o= for the todo editor, =C-c j RET=
+to answer a request, and =C-c j k= to interrupt.
+
+In popup layouts, =C-x o= stays in code windows or exits the conversation;
+=C-x p= enters the transcript and cycles between the transcript and composer.
+=C-x 1= in code closes other code windows and leaves the conversation alone.
+Inside the conversation it shows both views alone; =C-c j c= then returns to
+code. Doom's =C-`= toggles popups, including both views (=M-x +popup/toggle=
+also works when a terminal does not report the key). If a view was raised or
+closed on its own, =C-c j c= repairs the pair.
+
+=RET= sends from the composer, =C-j= inserts a newline, and =S-RET=,
+=C-RET=, or =M-RET= queues a follow-up. When there is an active operation,
+=C-g= in the composer or transcript interrupts it unless a region or a
+more specific quit handler is active. It does not interrupt in code buffers.
+Set =omacs-quit-interrupts= to nil to keep ordinary quit everywhere.
+
+The composer has no line numbers or end-of-buffer fringe tildes. To turn on
+line numbers in the current composer, use =M-x display-line-numbers-mode=.
+To enable them for every composer, put this in =local.el=:
+
+#+begin_src emacs-lisp
+(add-hook 'omacs-composer-mode-hook
+          (lambda () (display-line-numbers-mode 1))
+          90)
+#+end_src
+
+* Configuration
+There are no =:tools omacs= flags. The module uses Doom's Emacs bindings
+(without Evil) and extends these modules when enabled:
+
+- =:completion vertico= :: Marginalia shows the age, size, live or in-use
+  status and, when listing all projects, directory of each session. The
+  model picker shows providers, roles, thinking levels and context overflow.
+  Press =M-A= to hide or show these annotations. In the session picker
+  =C-;= opens Embark actions: =o= shows or resumes, =r= renames a live
+  session, =s= stops it, and =w= copies the journal file name. In the
+  interactive model picker =C-; o= selects the highlighted model and
+  =C-; t= also prompts for a thinking level.
+
+- =:completion corfu= :: In the composer, =RET= accepts a selected
+  completion candidate. With no candidate selected, it sends the draft
+  as typed instead.
+
+- =:ui popup= :: Doom places =left=, =right=, and =bottom= conversations.
+  Set =omacs-layout=, =omacs-conversation-width=, and =omacs-composer-height=
+  in =local.el= or Customize. Changes take effect when opening a new pair.
+  Use =right= beside a file tree on the left. The session tree, todo editor,
+  and request forms (including questions from =ask=) open at the bottom.
+  Ordinary popup quit keeps editable todo and request buffers open. Review
+  and sub-agent transcripts stay in code windows even with =(popup +all)=.
+  The layout =here= uses ordinary windows.
+- =:ui workspaces= :: Conversation buffers belong to their starting workspace
+  and any workspace where the conversation is shown. Doom treats the transcript
+  as a real buffer, but not the composer.
+- =:ui modeline= :: The normal and =+light= modelines show how many sessions
+  are working or waiting for you. The segment reads cached status only.
+- =:editor word-wrap= :: Transcript and composer use Doom's word wrapping
+  instead of plain visual line wrapping.
+- =:tools magit= :: =/git= opens Magit status. Press =G= on a changed-file
+  row to jump to that file in Magit status.
+
+To move the leader prefix without changing the localleader, put this in
+=local.el=, replacing =J= with a free key:
+
+#+begin_src emacs-lisp
+(map! :leader "j" nil
+      :desc "omacs" "J" #'omacs-command-map)
+#+end_src
+
+* Development
+Run =packages/omacs/test/doom/run= to install, synchronize, diagnose, and boot
+a disposable Doom configuration from the Git file manifest and drive its
+windows, keys, and completion pickers against the stand-in for omp. It
+requires =xvfb-run=, =rsync=, and =timeout= (or =gtimeout=).
+It caches Straight source repositories under =$XDG_CACHE_HOME/omacs/doom-test=
+(default: =~/.cache/omacs/doom-test=). Set =OMACS_DOOM_REPOS_CACHE= to use
+another repository cache directory. It never reuses a build or profile.

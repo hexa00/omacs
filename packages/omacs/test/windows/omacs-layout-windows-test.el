@@ -1,0 +1,419 @@
+;;; omacs-layout-windows-test.el --- Conversation layout on a real frame  -*- lexical-binding: t; -*-
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is free software: you can redistribute it and/or modify it
+;; under the terms of the GNU General Public License as published by the
+;; Free Software Foundation, either version 3 of the License, or (at your
+;; option) any later version.
+;;
+;; This file is distributed in the hope that it will be useful, but
+;; WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;; General Public License for more details.
+;; You should have received a copy of the GNU General Public License
+;; along with this file.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Exercise omacs commands and the actual windows they leave behind.
+
+;;; Code:
+
+(require 'ert)
+(require 'omacs-test)
+(require 'omacs-windows-test)
+
+(defmacro omacs-layout-test--with-fixture (fixture &rest body)
+  (declare (indent 1))
+  `(let ((display-buffer-alist nil)
+         (display-buffer-overriding-action nil)
+         (window-sides-slots '(nil nil nil nil))
+         (source (generate-new-buffer "omacs-layout-test source")))
+     (unwind-protect
+         (save-window-excursion
+           (omacs-test-with-session (session ,fixture)
+             (let ((code (selected-window)))
+               (switch-to-buffer source)
+               (setq-local default-directory omacs-test-project-directory)
+               (insert "First line\nSecond line\nThird line\n")
+               (set-buffer-modified-p nil)
+               (unwind-protect
+                   (progn ,@body)
+                 (omacs-test--cleanup-session session)
+                 (dolist (buffer (list (omacs-transcript-buffer session)
+                                      (omacs-composer-buffer session)))
+                   (when (buffer-live-p buffer)
+                     (kill-buffer buffer)))))))
+       (kill-buffer source))))
+
+(defmacro omacs-layout-test--with-session (&rest body)
+  (declare (indent 0))
+  `(omacs-layout-test--with-fixture "selftest-run.jsonl" ,@body))
+
+(defun omacs-layout-test--frame-pixel-width ()
+  (window-pixel-width (frame-root-window)))
+
+(defun omacs-layout-test--check-pair (session layout)
+  (pcase-let* ((`(,transcript . ,composer) (omacs-conversation-windows session))
+               (output-edges (window-pixel-edges transcript))
+               (input-edges (window-pixel-edges composer)))
+    (should (eq (window-buffer transcript) (omacs-transcript-buffer session)))
+    (should (eq (window-buffer composer) (omacs-composer-buffer session)))
+    (should (= (nth 0 output-edges) (nth 0 input-edges)))
+    (should (= (nth 2 output-edges) (nth 2 input-edges)))
+    (should (= (nth 3 output-edges) (nth 1 input-edges)))
+    (should (= (window-total-height composer) (if (eq layout 'bottom) 6 8)))
+    (if (eq layout 'here)
+        (dolist (window (list transcript composer))
+          (should-not (window-parameter window 'window-side))
+          (should-not (window-dedicated-p window)))
+      (dolist (window (list transcript composer))
+        (should (eq (window-parameter window 'window-side) layout)))
+      (pcase layout
+        ((or 'left 'right)
+         (should (<= (abs (- (window-pixel-width transcript)
+                             (* (omacs-layout-test--frame-pixel-width)
+                                omacs-conversation-width)))
+                     (frame-char-width))))
+        ('bottom
+         (should (= (window-pixel-width composer) (omacs-layout-test--frame-pixel-width)))
+         (should (<= (abs (- (window-total-height transcript) 18)) 2)))))
+    (cons transcript composer)))
+
+(defun omacs-layout-test--toggle-layout (layout)
+  (omacs-layout-test--with-session
+    (let* ((omacs-layout layout)
+           (other-buffer (omacs-window-test--buffer "layout-other"))
+           (other (split-window code nil 'right)))
+      (unwind-protect
+          (progn
+            (set-window-buffer other other-buffer)
+            (select-window code)
+            (goto-char 4)
+            (should (equal (omacs-show-conversation session)
+                           (omacs-layout-test--check-pair session layout)))
+            (should (eq (selected-window) code))
+            (should (eq (window-buffer other) other-buffer))
+            (unless (eq layout 'here)
+              (should (eq (window-buffer code) source)))
+            (omacs-composer-set-text session "an unsent draft")
+            (omacs-hide-conversation session)
+            (should (equal (omacs-conversation-windows session) '(nil)))
+            (should (eq (window-buffer code) source))
+            (should (= (window-point code) 4))
+            (should (eq (window-buffer other) other-buffer))
+            (omacs-toggle)
+            (let ((pair (omacs-layout-test--check-pair session layout)))
+              (should (eq (selected-window) (cdr pair)))
+              (should (equal (omacs-composer-text session) "an unsent draft"))
+              (select-window other)
+              (with-current-buffer source (omacs-toggle))
+              (should (eq (selected-window) (cdr pair)))
+              (omacs-toggle)
+              (should (eq (selected-window) other)))
+            (should (eq (window-buffer code) source))
+            (should (eq (window-buffer other) other-buffer))
+            (should (omacs-session-live-p session)))
+        (kill-buffer other-buffer)))))
+
+(dolist (layout '(left right bottom here))
+  (ert-set-test
+   (intern (format "omacs-window-pair-%s-toggle-lifecycle" layout))
+   (make-ert-test :name (intern (format "omacs-window-pair-%s-toggle-lifecycle" layout))
+                  :body (lambda () (omacs-layout-test--toggle-layout layout)))))
+
+(ert-deftest omacs-window-pair-here-first-file-visit ()
+  (omacs-layout-test--with-session
+    (let* ((omacs-layout 'left)
+           (display-buffer-alist '(("\\`\\*omacs-\\(?:transcript\\|composer\\):"
+                                    display-buffer-no-window (allow-no-window . t))))
+           (file (expand-file-name "first.txt" omacs-test-project-directory)))
+      (with-temp-file file (insert "first\nsecond\n"))
+      (unwind-protect
+          (progn
+            (omacs-here)
+            (pcase-let ((`(,transcript . ,composer) (omacs-layout-test--check-pair session 'here)))
+              (should (eq (selected-window) composer))
+              (should (eq transcript code))
+              (let* ((composer-edges (window-pixel-edges composer))
+                     (receiver (omacs-files-visit file 2)))
+                (omacs-window-test--at-file receiver file 2)
+                (should (= (nth 0 (window-pixel-edges receiver))
+                           (nth 2 (window-pixel-edges transcript))))
+                (should (= (nth 3 (window-pixel-edges receiver)) (nth 1 composer-edges)))
+                (should (equal (window-pixel-edges composer) composer-edges))
+                (select-window transcript)
+                (omacs-toggle)
+                (should (eq (selected-window) code))
+                (should (eq (window-buffer code) source))
+                (omacs-window-test--at-file receiver file 2))))
+        (when-let* ((buffer (get-file-buffer file)))
+          (kill-buffer buffer))))))
+
+(ert-deftest omacs-window-pair-repair-from-either-full-frame-view ()
+  (dolist (layout '(left right bottom here))
+    (dolist (kind '(transcript composer))
+      (omacs-layout-test--with-session
+        (let* ((omacs-layout layout)
+               (pair (omacs-show-conversation session))
+               (buffer (window-buffer (if (eq kind 'transcript) (car pair) (cdr pair)))))
+          ;; Reproduce the state left by a third-party single-window command.
+          (select-window code)
+          (let ((ignore-window-parameters t))
+            (delete-other-windows))
+          (switch-to-buffer buffer)
+          (should (= (omacs-window-test--count) 1))
+          (omacs-toggle)
+          (let ((repaired (omacs-layout-test--check-pair session layout)))
+            (should (eq (selected-window) (cdr repaired)))
+            (unless (eq layout 'here)
+              (should (eq (window-buffer code) source))))
+          (omacs-toggle)
+          (should (eq (window-buffer code) source)))))))
+
+(ert-deftest omacs-window-pair-repair-from-raised-or-deleted-view ()
+  (omacs-layout-test--with-session
+    (let* ((omacs-layout 'right)
+           (pair (omacs-show-conversation session))
+           (output (window-buffer (car pair))))
+      (delete-window (car pair))
+      (switch-to-buffer output)
+      (omacs-toggle)
+      (should (eq (window-buffer code) source))
+      (should (eq (selected-window) (cdr (omacs-layout-test--check-pair session 'right))))
+      (delete-window (selected-window))
+      (omacs-toggle)
+      (should (eq (selected-window) (cdr (omacs-layout-test--check-pair session 'right))))
+      (omacs-composer-set-text session "remember my draft")
+      (kill-buffer (omacs-composer-buffer session))
+      (omacs-toggle)
+      (should (eq (selected-window) (cdr (omacs-layout-test--check-pair session 'right))))
+      (should (equal (omacs-composer-text session) "remember my draft")))))
+
+(ert-deftest omacs-window-pair-c-x-1-from-code-keeps-popup-pair ()
+  (dolist (layout '(left right bottom))
+    (omacs-layout-test--with-session
+      (let* ((other (split-window code nil 'right))
+             (pair (omacs-show-conversation session layout)))
+        ;; Doom resets its parameters when reopening popups.
+        (dolist (window (list (car pair) (cdr pair)))
+          (with-selected-window window
+            (set-window-parameter window 'no-delete-other-windows nil)
+            (set-window-parameter window 'delete-other-windows #'ignore)
+            (omacs-popup-window-parameters-h)))
+        (select-window code)
+        (call-interactively (key-binding (kbd "C-x 1")))
+        (should-not (window-live-p other))
+        (should (eq (selected-window) code))
+        (should (eq (window-buffer code) source))
+        (should (equal (omacs-layout-test--check-pair session layout) pair))
+        (call-interactively (key-binding (kbd "C-x o")))
+        (should (eq (selected-window) code))
+        (select-window (car pair))
+        (call-interactively (key-binding (kbd "C-x o")))
+        (should (eq (selected-window) code))))))
+
+(ert-deftest omacs-window-pair-c-x-1-from-either-view-keeps-only-the-pair ()
+  (dolist (layout '(left right bottom here))
+    (dolist (kind '(transcript composer))
+      (omacs-layout-test--with-session
+        (let* ((omacs-layout layout)
+               (other (split-window code nil 'right))
+               (alt (omacs-window-test--buffer "layout-last-code"))
+               (pair (omacs-show-conversation session)))
+          (unwind-protect
+              (progn
+                (set-window-buffer other alt)
+                (select-window other)
+                (goto-char 5)
+                (select-window (if (eq kind 'transcript) (car pair) (cdr pair)))
+                (call-interactively (key-binding (kbd "C-x 1")))
+                (should (= (omacs-window-test--count) 2))
+                (let ((maximized (omacs-layout-test--check-pair session 'here)))
+                  (should (= (window-pixel-width (cdr maximized))
+                             (omacs-layout-test--frame-pixel-width)))
+                  (should (eq (selected-window)
+                              (if (eq kind 'transcript) (car maximized) (cdr maximized)))))
+                (omacs-toggle)
+                (should (= (omacs-window-test--count) 1))
+                (should (eq (window-buffer (selected-window)) alt))
+                (should (= (window-point (selected-window)) 5)))
+            (kill-buffer alt)))))))
+
+(ert-deftest omacs-window-pair-display-rules-can-place-both-views ()
+  (omacs-layout-test--with-session
+    (let* ((display-buffer-alist
+            '(("\\`\\*omacs-transcript:" display-buffer-in-side-window
+               (side . right) (slot . 0) (window-width . 0.28))
+              ("\\`\\*omacs-composer:" display-buffer-in-side-window
+               (side . right) (slot . 1))))
+           (pair (omacs-show-conversation session 'left)))
+      (dolist (window (list (car pair) (cdr pair)))
+        (should (eq (window-parameter window 'window-side) 'right)))
+      (should (<= (abs (- (window-pixel-width (car pair))
+                          (* (omacs-layout-test--frame-pixel-width) 0.28)))
+                  (frame-char-width)))
+      (should (= (window-total-height (cdr pair)) 8))
+      (should (eq (selected-window) code))
+      (should (eq (window-buffer code) source)))))
+
+(ert-deftest omacs-window-pair-two-live-sessions-the-last-shown-is-current ()
+  (dolist (omacs-layout '(left right bottom))
+    (omacs-layout-test--with-session
+      (let* ((process-environment (copy-sequence process-environment))
+             (display-buffer-alist
+              (when (eq omacs-layout 'left)
+                '(("\\`\\*omacs-transcript:" display-buffer-in-side-window
+                   (side . left) (slot . 0) (window-width . 0.42))
+                  ("\\`\\*omacs-composer:" display-buffer-in-side-window
+                   (side . left) (slot . 1)))))
+             (second (progn
+                       (setenv "OMACS_FAKE_LOG"
+                               (expand-file-name "second-received.jsonl"
+                                                 omacs-test-project-directory))
+                       (omacs-session-start omacs-test-project-directory))))
+        (unwind-protect
+            (progn
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p second))))
+              (let ((first-pair (omacs-show-conversation session))
+                    (second-pair (omacs-show-conversation second)))
+                (should (= (omacs-window-test--count) 5))
+                (should (eq (omacs-session-current) second))
+                (omacs-toggle)
+                (should (eq (selected-window) (cdr second-pair)))
+                (omacs-toggle)
+                (should (eq (selected-window) code))
+                (should (equal (omacs-conversation-windows session) first-pair))
+                (should (equal (omacs-conversation-windows second) '(nil)))
+                (omacs-show-conversation session)
+                (should (omacs-session-live-p session))
+                (should (eq (omacs-session-current) session))
+                (omacs-toggle)
+                (should (eq (selected-window) (cdr first-pair)))
+                (should (omacs-session-live-p second))))
+          (omacs-test--cleanup-session second)
+          (dolist (buffer (list (omacs-transcript-buffer second) (omacs-composer-buffer second)))
+            (when (buffer-live-p buffer)
+              (kill-buffer buffer))))))))
+
+(ert-deftest omacs-window-pair-auxiliary-uses-small-bottom-popup ()
+  (dolist (layout '(left bottom))
+    (omacs-layout-test--with-session
+      (let ((pair (omacs-show-conversation session layout))
+            (buffer (omacs-window-test--buffer "layout-auxiliary" 'files)))
+        (unwind-protect
+            (let ((window (omacs-display-auxiliary buffer)))
+              (should (eq (selected-window) window))
+              (should (eq (window-buffer window) buffer))
+              (should (eq (window-parameter window 'window-side) 'bottom))
+              (should (< (window-total-height window) (/ (frame-height) 2)))
+              (should (eq (window-buffer code) source))
+              (should (equal (omacs-conversation-windows session) pair))
+              (should (eq (omacs-display-auxiliary buffer) window)))
+          (kill-buffer buffer))))))
+
+(ert-deftest omacs-window-pair-streaming-does-not-steal-code-focus ()
+  (omacs-layout-test--with-session
+    (let ((transcript (car (omacs-show-conversation session 'left))))
+      (select-window code)
+      (goto-char 4)
+      (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+      (omacs-session-prompt session "Ping")
+      (should (omacs-test-wait-until
+               (lambda ()
+                 (with-current-buffer (window-buffer transcript)
+                   (save-excursion
+                     (goto-char (point-min))
+                     (search-forward "pong" nil t))))))
+      (should (eq (selected-window) code))
+      (should (eq (window-buffer code) source))
+      (should (= (window-point code) 4)))))
+
+(ert-deftest omacs-window-pair-returns-to-stopped-draft-from-code ()
+  (omacs-layout-test--with-fixture "sessions-owner.jsonl"
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (should (omacs-session-file session))
+    (pcase-let* ((`(,output . ,input) (omacs-show-conversation session 'left))
+                 (transcript (window-buffer output))
+                 (composer (window-buffer input)))
+      (omacs-composer-set-text session "Keep my draft")
+      (omacs-hide-conversation session)
+      (should (eq (selected-window) code))
+      (omacs-rpc-kill (omacs-session-rpc session))
+      (should (omacs-test-wait-until (lambda () (eq (omacs-session-activity session) 'stopped))))
+      (omacs-toggle)
+      (should (eq omacs-buffer-session session))
+      (should (equal (omacs-composer-text session) "Keep my draft"))
+      (should (eq (window-buffer (selected-window)) composer))
+      (should (get-buffer-window transcript))
+      (omacs-transcript-flush transcript)
+      (with-current-buffer transcript
+        (should (string-match-p "\\[Restart omp\\]" (buffer-string)))))))
+
+(ert-deftest omacs-window-pair-does-not-treat-todos-as-code ()
+  (omacs-layout-test--with-session
+    (let ((todos (omacs-window-test--buffer "layout-todos" 'todos)))
+      (unwind-protect
+          (progn
+            (switch-to-buffer todos)
+            (should-not (omacs-code-window-p code))
+            (should-error (omacs-show-conversation session 'here) :type 'user-error)
+            (should (eq (window-buffer code) todos)))
+        (kill-buffer todos)))))
+
+(ert-deftest omacs-window-pair-honors-configured-display-without-changing-focus ()
+  (omacs-layout-test--with-session
+    (let ((omacs-conversation-display-function
+           (lambda (transcript composer _)
+             (omacs--show-popup-pair transcript composer 'right)))
+          (omacs-conversation-display-functions (list (lambda (pair) (select-window (cdr pair))))))
+      (let ((pair (omacs-show-conversation session 'left)))
+        (should (eq (window-parameter (car pair) 'window-side) 'right))
+        (should (eq (window-parameter (cdr pair) 'window-side) 'right))
+        (should (eq (selected-window) code))))))
+
+(ert-deftest omacs-window-pair-modeline-mode-is-visible-without-doom ()
+  (omacs-test-with-session (session "prompt-lifecycle-continue.jsonl")
+    (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+    (omacs-session-prompt session "Start recorded work")
+    (should (omacs-test-wait-until
+             (lambda () (eq (omacs-session-activity session) 'working))))
+    (let ((global-mode-string nil))
+      (omacs-modeline-mode 1)
+      (unwind-protect
+          (should (string-match-p "omacs 1 working"
+                                  (format-mode-line 'mode-line-misc-info)))
+        (omacs-modeline-mode -1))
+      (should-not (string-match-p "omacs"
+                                  (format-mode-line 'mode-line-misc-info))))))
+
+(ert-deftest omacs-window-composer-header-keeps-draft-on-the-same-row ()
+  (let ((process-environment (cons "OMACS_FAKE_DELAY_SCALE=0.2" process-environment)))
+    (omacs-layout-test--with-session
+      (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+      (pcase-let* ((`(,transcript . ,composer) (omacs-show-conversation session 'here))
+                   (buffer (window-buffer composer)))
+        (dolist (window (list transcript composer))
+          (set-window-parameter window 'mode-line-format 'none))
+        (omacs-composer-set-text session "First draft line\nSecond draft line")
+        (select-window composer)
+        (goto-char (point-min))
+        (redisplay t)
+        (let ((draft-row (cadr (window-inside-pixel-edges composer))))
+          (should (> (window-header-line-height composer) 0))
+          (should (string-search "RET send" (format-mode-line header-line-format nil composer buffer)))
+          (omacs-session-prompt session "Reply with the single word pong. Do not call any tools.")
+          (dolist (state '((working . "RET steers") (idle . "RET send")))
+            (should (omacs-test-wait-until
+                     (lambda () (eq (omacs-session-activity session) (car state)))))
+            (redisplay t)
+            (should (> (window-header-line-height composer) 0))
+            (should (string-search (cdr state) (format-mode-line header-line-format nil composer buffer)))
+            (should (= draft-row (cadr (window-inside-pixel-edges composer))))
+            (should (= (point-min) (window-start composer)))
+            (should (equal "First draft line\nSecond draft line" (omacs-composer-text session)))))))))
+
+(provide 'omacs-layout-windows-test)
+;;; omacs-layout-windows-test.el ends here

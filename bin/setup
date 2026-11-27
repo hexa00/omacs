@@ -1,0 +1,69 @@
+#!/bin/sh
+# Install or synchronize the Doom configuration in this checkout.
+set -eu
+
+fail() {
+    printf 'setup: %s\n' "$*" >&2
+    exit 1
+}
+
+has_path() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+doom_url=https://github.com/doomemacs/core
+doom_commit=8b9b1ea14d02c6f18114a8e183469f685e0fa34e
+config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
+export EMACSDIR=${EMACSDIR:-"$config_home/emacs"}
+export DOOMDIR=${DOOMDIR:-"$config_home/doom"}
+export DOOMLOCALDIR=${DOOMLOCALDIR:-"$EMACSDIR/.local"}
+
+for conflict in "$HOME/.emacs.d" "$HOME/.emacs" "$HOME/.emacs.el"; do
+    if has_path "$conflict"; then
+        fail "$conflict takes precedence over Doom; move it yourself and run setup again."
+    fi
+done
+if has_path "$DOOMDIR"; then
+    if [ ! -L "$DOOMDIR" ] ||
+       [ "$(CDPATH='' cd -- "$DOOMDIR" 2>/dev/null && pwd -P)" != "$repo" ]; then
+        fail "$DOOMDIR already exists and is not a link to $repo."
+    fi
+fi
+
+if has_path "$EMACSDIR"; then
+    [ -e "$EMACSDIR/.git" ] || fail "$EMACSDIR is not a Doom core clone."
+    case $(git -C "$EMACSDIR" config --get remote.origin.url) in
+        "$doom_url"|"$doom_url.git"|git@github.com:doomemacs/core|git@github.com:doomemacs/core.git|ssh://git@github.com/doomemacs/core|ssh://git@github.com/doomemacs/core.git) ;;
+        *) fail "$EMACSDIR does not have the Doom core repository as its origin." ;;
+    esac
+    changes=$(git -C "$EMACSDIR" status --porcelain --untracked-files=no --ignore-submodules=none)
+    [ -z "$changes" ] || fail "$EMACSDIR has changes to tracked files or submodules."
+else
+    mkdir -p "$(dirname -- "$EMACSDIR")"
+    git clone "$doom_url" "$EMACSDIR"
+fi
+if [ "$(git -C "$EMACSDIR" rev-parse HEAD)" != "$doom_commit" ]; then
+    if ! git -C "$EMACSDIR" cat-file -e "$doom_commit^{commit}" 2>/dev/null; then
+        git -C "$EMACSDIR" fetch origin "$doom_commit"
+    fi
+    git -C "$EMACSDIR" checkout --detach "$doom_commit"
+fi
+git -C "$EMACSDIR" submodule update --init --recursive
+
+if ! has_path "$DOOMDIR"; then
+    mkdir -p "$(dirname -- "$DOOMDIR")"
+    ln -s "$repo" "$DOOMDIR"
+fi
+
+# The omacs package declaration supplies its source fingerprint as a Doom
+# build input, so plain sync can rebuild just omacs when its files change.
+if [ -f "$DOOMLOCALDIR/etc/sync" ]; then
+    "$EMACSDIR/bin/doom" sync
+elif [ -t 0 ] && [ -t 1 ] && [ -z "${OMACS_SETUP_NO_ENV+x}" ]; then
+    "$EMACSDIR/bin/doom" install
+else
+    "$EMACSDIR/bin/doom" install --no-env
+    printf 'To write the Doom environment file later, run: "%s" sync --env\n' "$EMACSDIR/bin/doom"
+fi
+"$EMACSDIR/bin/doom" doctor

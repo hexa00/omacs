@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run the ERT window suite on an isolated graphical daemon.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+package=$(CDPATH='' cd -- "$here/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mkdir "$work/init"
+
+runner="$here/omacs-windows-test.el"
+set -- -L "$package" -L "$package/test" -L "$here" -l "$runner"
+for test in "$here"/*-test.el; do
+    [ "$test" != "$runner" ] || continue
+    set -- "$@" -l "$test"
+done
+
+# The suite's process and frame tests take longer on a loaded machine.
+limit=${OMACS_WINDOWS_TIMEOUT:-180s}
+if xvfb-run -a -s '-screen 0 1920x1080x24' timeout --verbose --kill-after=5s "$limit" \
+    "${EMACS:-emacs}" -Q --init-directory "$work/init" --fg-daemon="$work/server" \
+    "$@" -f omacs-window-test-run; then
+    exit 0
+else
+    status=$?
+    case "$status" in
+        124|137) printf 'Windows test runner timed out after %s.\n' "$limit" >&2 ;;
+    esac
+    exit "$status"
+fi

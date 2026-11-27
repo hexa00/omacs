@@ -1,0 +1,227 @@
+#!/bin/sh
+# Install, synchronize, diagnose and boot Doom from what Git would track.
+set -eu
+
+if [ "${OMACS_DOOM_TEST_XVFB:-}" != 1 ]; then
+    # Classic snap launchers can rewrite XAUTHORITY in the isolated HOME.
+    # Xvfb listens only on a local socket and displays only the test frame.
+    OMACS_DOOM_TEST_XVFB=1 exec xvfb-run -a -s '-screen 0 1920x1080x24 -ac' "$0" "$@"
+fi
+
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../../../.." && pwd -P)
+emacs=$(command -v emacs)
+emacsclient=$(command -v emacsclient)
+timeout=$(command -v timeout || command -v gtimeout)
+cache=${OMACS_DOOM_REPOS_CACHE:-${XDG_CACHE_HOME:-"$HOME/.cache"}/omacs/doom-test/repos}
+case $cache in
+    /*) ;;
+    *) cache=$PWD/$cache ;;
+esac
+user=${USER:-$(id -un)}
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/omacs-doom.XXXXXXXX")
+daemon_pid=
+cache_stage=
+
+cleanup() {
+    if [ -n "$daemon_pid" ]; then
+        kill "$daemon_pid" 2>/dev/null || :
+        wait "$daemon_pid" 2>/dev/null || :
+    fi
+    if [ -n "$cache_stage" ]; then
+        rm -rf -- "$cache_stage"
+    fi
+    rm -rf -- "$sandbox"
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+run() {
+    launcher=command
+    if [ "$1" = exec ]; then
+        launcher=exec
+        shift
+    fi
+    "$launcher" env -i HOME="$sandbox/home" USER="$user" LOGNAME="$user" \
+        PATH="$sandbox/bin:$PATH" TERM=dumb LANG=C.UTF-8 \
+        DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+        XDG_CONFIG_HOME="$sandbox/home/.config" XDG_DATA_HOME="$sandbox/data" \
+        XDG_CACHE_HOME="$sandbox/cache" XDG_STATE_HOME="$sandbox/state" \
+        XDG_RUNTIME_DIR="$sandbox/runtime" \
+        EMACSDIR="$emacsdir" DOOMDIR="$doomdir" DOOMLOCALDIR="$localdir" "$@"
+}
+
+fail() {
+    printf 'doom test: %s\n' "$1" >&2
+    tail -n 100 "$2" >&2
+    exit 1
+}
+
+emacsdir=$sandbox/home/.config/emacs
+doomdir=$sandbox/home/.config/doom
+localdir=$sandbox/local
+checkout=$sandbox/checkout
+repos=$localdir/straight/repos
+mkdir -p "$sandbox/home" "$sandbox/runtime" "$sandbox/bin" "$checkout" "$repos"
+chmod 700 "$sandbox/runtime"
+manifest=$sandbox/manifest
+git -C "$repo" ls-files --cached --others --exclude-standard --deduplicate -z >"$manifest"
+if grep -zE '(^|/)(custom\.el|local\.el|\.#[^/]*|#[^/]*#)$|\.elc$|~$' \
+    "$manifest" >"$sandbox/artifacts"; then
+    tr '\0' '\n' <"$sandbox/artifacts" >"$sandbox/artifacts.log"
+    fail 'Git includes private or generated files' "$sandbox/artifacts.log"
+fi
+rsync -a --from0 --files-from="$manifest" "$repo/" "$checkout/"
+
+# Exercise the tree without enabling it in the user's Doom.
+awk '/^[[:space:]]+;;neotree[[:space:]]/ { sub(/;;/, "") } { print }' \
+    "$checkout/init.el" >"$sandbox/test-init.el"
+mv "$sandbox/test-init.el" "$checkout/init.el"
+
+# The real omp version line need not be the executable's only output.
+ln -s "$checkout/packages/omacs/test/fake-omp" "$sandbox/bin/omacs-test-omp"
+cat >"$sandbox/bin/omp" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = --version ]; then
+    printf '%s\n' 'omp stand-in startup diagnostic'
+fi
+exec "$(dirname -- "$0")/omacs-test-omp" "$@"
+EOF
+chmod +x "$sandbox/bin/omp"
+
+# Straight rebuilds packages, autoloads, and the Doom profile from source here.
+# Only package repositories are shared as input, never through symlinks.
+if [ -d "$cache" ]; then
+    rsync -a --safe-links --exclude=/omacs "$cache/" "$repos/"
+fi
+
+test_profile() {
+    wrap=$1
+    socket=$sandbox/server
+    daemon_log=$sandbox/daemon-$wrap.log
+    # Background env directly so daemon_pid names Emacs, not a wrapper shell.
+    (run exec "$emacs" --init-directory "$emacsdir" --fg-daemon="$socket") \
+        >"$daemon_log" 2>&1 &
+    daemon_pid=$!
+    ready=false
+    for attempt in $(seq 1 120); do
+        if run "$timeout" 1 "$emacsclient" -s "$socket" --eval t >/dev/null 2>&1; then
+            ready=true
+            break
+        fi
+        kill -0 "$daemon_pid" 2>/dev/null || break
+        sleep 0.5
+    done
+    "$ready" || fail 'Emacs daemon did not start' "$daemon_log"
+    result=$(run "$timeout" 90 "$emacsclient" -s "$socket" --eval "
+      (progn
+        (load (expand-file-name \"packages/omacs/test/doom/startup.el\" doom-user-dir)
+              nil t)
+        (omacs-doom-run-tests $wrap))") ||
+        fail 'Emacs could not run the Doom ERT suite' "$daemon_log"
+    case $result in
+        '"Doom ERT: '*', 0 unexpected"') printf '%s\n' "$result" | tr -d '"' ;;
+        *) fail "Doom ERT suite failed: $result" "$daemon_log" ;;
+    esac
+    run "$timeout" 10 "$emacsclient" -s "$socket" --eval '(kill-emacs 0)' >/dev/null
+    wait "$daemon_pid"
+    daemon_pid=
+}
+
+cd "$sandbox"
+# Emacs would use this file instead of Doom even in the absence of ~/.emacs.
+touch "$sandbox/home/.emacs.el"
+if run "$timeout" 30 "$checkout/bin/setup" >"$sandbox/refusal.log" 2>&1 ||
+    ! grep -Fq '.emacs.el takes precedence over Doom' "$sandbox/refusal.log"; then
+    fail 'setup did not refuse ~/.emacs.el' "$sandbox/refusal.log"
+fi
+rm "$sandbox/home/.emacs.el"
+
+bootstrap_probe=$checkout/packages/omacs/omacs-doom-bootstrap-probe.el
+cat >"$bootstrap_probe" <<'EOF'
+;;;###autoload
+(defun omacs-doom-bootstrap-original ()
+  (interactive)
+  'original)
+EOF
+printf 'Installing Doom in a fresh sandbox...\n'
+run "$timeout" 900 env OMACS_SETUP_NO_ENV=1 "$checkout/bin/setup" >"$sandbox/install.log" 2>&1 ||
+    fail 'first setup failed' "$sandbox/install.log"
+grep -Fq 'Doom successfully installed!' "$sandbox/install.log" ||
+    fail 'first setup did not finish installing Doom' "$sandbox/install.log"
+grep -Fq 'Not generating envvars file, as requested' "$sandbox/install.log" &&
+    grep -Fq 'sync --env' "$sandbox/install.log" ||
+    fail 'setup did not tell the user how to generate the skipped environment file' "$sandbox/install.log"
+
+printf 'Checking conversation rows without Doom word-wrap...\n'
+test_profile nil
+
+# Sync with the alternative module enabled and exercise the full suite there.
+awk '/^[[:space:]]+;;word-wrap[[:space:]]/ { sub(/;;/, "") } { print }' \
+    "$checkout/init.el" >"$sandbox/test-init.el"
+mv "$sandbox/test-init.el" "$checkout/init.el"
+
+# Simulate pulling both a new source file and a new autoload in a linked file.
+cat >>"$bootstrap_probe" <<'EOF'
+
+;;;###autoload
+(defun omacs-doom-bootstrap-updated ()
+  (interactive)
+  'updated)
+EOF
+cat >"$checkout/packages/omacs/omacs-doom-bootstrap-new.el" <<'EOF'
+;;;###autoload
+(defun omacs-doom-bootstrap-new ()
+  (interactive)
+  'new)
+EOF
+
+printf 'Synchronizing and checking Doom...\n'
+run "$timeout" 900 "$checkout/bin/setup" >"$sandbox/sync.log" 2>&1 ||
+    fail 'second setup failed' "$sandbox/sync.log"
+if grep -Fq 'Installing Doom Emacs!' "$sandbox/sync.log"; then
+    fail 'second setup reinstalled Doom instead of syncing it' "$sandbox/sync.log"
+fi
+grep -Fq 'Synchronizing "_default" profile' "$sandbox/sync.log" ||
+    fail 'second setup did not sync Doom' "$sandbox/sync.log"
+grep -Fq 'omacs: found omp ' "$sandbox/sync.log" ||
+    fail 'omacs doctor did not verify omp' "$sandbox/sync.log"
+# This version of Doom reports diagnostic errors in its summary but exits 0.
+if grep -Eq 'There (is|are) [0-9]+ errors?!' "$sandbox/sync.log"; then
+    fail 'Doom doctor reported errors' "$sandbox/sync.log"
+fi
+
+printf 'Starting Emacs with Doom word-wrap enabled...\n'
+test_profile t
+
+# Neither setup nor Emacs should produce a private or generated file that
+# would show up in the next Git manifest.  Apply the real repository's ignore
+# rules to the file names, without creating an index in the sandbox.
+(
+    cd "$checkout"
+    find . \( -name custom.el -o -name local.el -o -name '*.elc' -o -name '*~' \
+             -o -name '.#*' -o -name '#*#' \) -exec sh -c '
+        repo=$1
+        shift
+        for path do
+            git -C "$repo" check-ignore -q --no-index -- "${path#./}" || printf "%s\n" "$path"
+        done
+    ' sh "$repo" {} +
+) >"$sandbox/generated.log"
+[ ! -s "$sandbox/generated.log" ] || fail 'found artifacts that Git would track' "$sandbox/generated.log"
+
+# Populate an empty cache only after a successful run.  Stage next to it so
+# concurrent readers can never see partially copied repositories.
+if [ ! -d "$cache" ]; then
+    mkdir -p "$(dirname -- "$cache")"
+    if mkdir "$cache.lock" 2>/dev/null; then
+        cache_stage=$cache.lock
+        if [ ! -d "$cache" ]; then
+            mkdir "$cache_stage/repos"
+            rsync -a --safe-links --exclude=/omacs "$repos/" "$cache_stage/repos/"
+            mv -- "$cache_stage/repos" "$cache"
+        fi
+        rmdir "$cache_stage"
+        cache_stage=
+    fi
+fi
+printf 'Doom integration test passed.\n'
