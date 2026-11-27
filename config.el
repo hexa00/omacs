@@ -127,6 +127,45 @@ it has run this hook."
           (add-hook 'server-after-make-frame-hook #'my/session--client-frame-h)
         (my/session--resume-in (selected-frame))))))
 
+;; Workspaces as clickable tabs at the top of the frame.  Each tab-bar item
+;; switches to its workspace; the frame keeps a single native tab, which Doom
+;; already saves per workspace.
+(when (modulep! :ui workspaces)
+  (defun my/workspace-tab-bar-format ()
+    "Return `tab-bar' items for the open workspaces, current one highlighted."
+    (when (bound-and-true-p persp-mode)
+      (let ((current (+workspace-current-name))
+            (index 0)
+            items)
+        (dolist (name (+workspace-list-names))
+          (let ((workspace-index index))
+            (push `(,(intern (format "workspace-%d" index))
+                    menu-item
+                    ,(propertize (format " %d %s " (1+ index) name)
+                                 'face (if (equal name current)
+                                           'tab-bar-tab
+                                         'tab-bar-tab-inactive))
+                    ,(lambda ()
+                       (interactive)
+                       (+workspace/switch-to workspace-index))
+                    :help ,(format "Switch to workspace %s" name))
+                  items))
+          (setq index (1+ index)))
+        (nreverse items))))
+
+  (defun my/workspace-tab-bar-refresh-h (&rest _)
+    "Redraw the tab bar after workspaces change."
+    (force-mode-line-update t))
+
+  (setq tab-bar-show t
+        tab-bar-format '(my/workspace-tab-bar-format))
+  (add-hook 'persp-names-cache-changed-functions #'my/workspace-tab-bar-refresh-h)
+  (add-hook 'persp-activated-functions #'my/workspace-tab-bar-refresh-h)
+  (add-hook! 'persp-mode-hook
+    (defun my/workspace-tab-bar-mode-h ()
+      "Show the workspace tab bar while `persp-mode' is on."
+      (tab-bar-mode (if persp-mode 1 -1)))))
+
 (when (file-exists-p (expand-file-name "local.el" doom-user-dir))
   (load! "local.el"))
 
