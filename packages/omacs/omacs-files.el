@@ -652,7 +652,10 @@ stdout after closing the process."
         (funcall callback 'unavailable nil)
       (condition-case err
           (progn
+            ;; A pipe process makes a buffer named after itself when it
+            ;; is given none.  This one is hidden and stays empty.
             (setq stderr (make-pipe-process :name "omacs-git-stderr" :noquery t
+                                            :buffer (get-buffer-create " *omacs-git-stderr*" t)
                                             :filter #'ignore :sentinel #'ignore))
             (setq process
                   (make-process

@@ -613,5 +613,16 @@ With LEAVE-DISK, do not simulate the recorded tool calls."
               (set-buffer-modified-p nil)
               (kill-buffer))))))))
 
+(ert-deftest omacs-files-git-calls-leave-no-buffer-to-list-or-save ()
+  (let ((before (buffer-list))
+        (done nil))
+    (omacs-files--git default-directory '("--version") 4096
+                      (lambda (&rest _) (setq done t)))
+    (should (omacs-test-wait-until (lambda () done)))
+    ;; Buffer lists and saved workspaces skip names that start with a space.
+    (dolist (buffer (buffer-list))
+      (unless (memq buffer before)
+        (should (string-prefix-p " " (buffer-name buffer)))))))
+
 (provide 'omacs-files-test)
 ;;; omacs-files-test.el ends here
