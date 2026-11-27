@@ -112,6 +112,8 @@
   (when (string-prefix-p "*omacs-transcript:" (buffer-name))
     (setq-local doom-real-buffer-p t)))
 
+(defvar +omacs--restoring-workspace)
+
 ;;;###autoload
 (defun +omacs--session-workspace-h (session what data)
   "Track SESSION's starting workspace and new buffers on change WHAT with DATA."
@@ -120,7 +122,10 @@
       ('activity
        (when (and (eq (omacs-session-activity session) 'starting)
                   (eq (omacs-session-get session :doom-start-workspace :unrecorded) :unrecorded))
-         (omacs-session-put session :doom-start-workspace (get-current-persp))))
+         ;; persp-mode adds a re-opened conversation to its own workspace,
+         ;; which need not be the current one.
+         (omacs-session-put session :doom-start-workspace
+                            (unless +omacs--restoring-workspace (get-current-persp)))))
       ((or 'transcript 'composer)
        (+omacs--attach-buffer data)))))
 

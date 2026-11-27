@@ -38,6 +38,8 @@
       omacs-default-thinking "low"
       omacs-omp-extra-args '("--max-cost" "0.50")
       omacs-history-file (expand-file-name "prompt-history" omacs-live--evidence)
+      ;; Never the user's own record: Emacs would re-open a scratch session.
+      omacs-last-session-file (expand-file-name "last-session" omacs-live--evidence)
       omacs-approval-mode 'yolo
       make-backup-files nil
       auto-save-default nil

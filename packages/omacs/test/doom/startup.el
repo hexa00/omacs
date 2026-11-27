@@ -859,6 +859,145 @@ It asks QUESTION, so that two of them leave two lines in the messages."
               (neotree-hide))
           (neotree-hide))))))
 
+(defun omacs-doom-reopened-conversation (root file label)
+  "Say whether Emacs re-opened the conversation of ROOT in FILE by itself.
+Return \"reopened\" once it is shown under LABEL as Doom popups on a client
+frame, with the cursor in its composer.  Until then, and otherwise, return
+what is seen."
+  (let* ((session (car (omacs-sessions t)))
+         (transcript (and session (omacs-session-transcript-buffer session)))
+         (window (and (buffer-live-p transcript) (get-buffer-window transcript t))))
+    (cond
+     ((not session) "no conversation")
+     ((cdr (omacs-sessions t)) "more than one conversation")
+     ((not (omacs-session-startup-ready session))
+      (format "omp is %s" (omacs-session-activity session)))
+     ((not (equal (list (omacs-session-root session) (omacs-session-file session)
+                        (omacs-session-label session))
+                  (list root file label)))
+      (format "another conversation: %S %S %S" (omacs-session-root session)
+              (omacs-session-file session) (omacs-session-label session)))
+     ((not window) "the conversation is not shown")
+     (t
+      (with-selected-frame (window-frame window)
+        (condition-case failure
+            (pcase-let* ((code (seq-find (lambda (other) (not (+popup-window-p other)))
+                                         (window-list nil 'nomini)))
+                         (`(,_output . ,input) (omacs-doom--assert-pair session code 'left t)))
+              (should (display-graphic-p))
+              (should (= (frame-width) 160))
+              (should (= (frame-height) 50))
+              (should-not (buffer-file-name (window-buffer code)))
+              (should (eq (selected-window) input))
+              "reopened")
+          (error (format "%S" failure))))))))
+
+(defun omacs-doom--client-frame ()
+  "Return the graphical frame of this Emacs: a client's, or its own."
+  (or (seq-find #'display-graphic-p (frame-list))
+      (error "Emacs has no graphical frame")))
+
+(defun omacs-doom-prepare-saved-session (root file label)
+  "Lay out what a user leaves Emacs with: files of ROOT beside a conversation.
+The conversation is the one saved in FILE, under LABEL.  The file one.txt
+has the cursor, and two.txt is open without a window.  Return \"prepared\"
+once omp has started; until then return what is seen."
+  (require 'omacs)
+  (with-selected-frame (omacs-doom--client-frame)
+    (let ((session (car (omacs-sessions t))))
+      (unless session
+        (let ((omacs-layout 'left))
+          (delete-other-windows)
+          (find-file (expand-file-name "two.txt" root))
+          (find-file (expand-file-name "one.txt" root))
+          (setq session (omacs-session-start root :resume file :label label))
+          (omacs-show-conversation session)))
+      (if (omacs-session-startup-ready session)
+          "prepared"
+        (format "omp is %s" (omacs-session-activity session))))))
+
+(defun omacs-doom-load-saved-session ()
+  "Restore Doom's saved session as the dashboard's \"Reload last session\" does."
+  (with-selected-frame (omacs-doom--client-frame)
+    ;; The prefix argument answers the question about the current session.
+    (doom/quickload-session t)))
+
+(defun omacs-doom-shows-only (file)
+  "Say whether Emacs shows FILE alone, as one that was asked for FILE does.
+Return \"file only\" when the one window of its frame visits FILE, nothing
+of the saved session came back, and Emacs will not replace that session
+when it is left.  Otherwise return what is seen."
+  (with-selected-frame (omacs-doom--client-frame)
+    (let ((windows (window-list nil 'nomini)))
+      (cond
+       ((cdr windows)
+        (format "%d windows" (length windows)))
+       ((not (equal (buffer-file-name (window-buffer (car windows))) file))
+        (format "the window shows %S" (buffer-name (window-buffer (car windows)))))
+       ((and (featurep 'omacs) (omacs-sessions t))
+        "a conversation")
+       ((get-file-buffer (expand-file-name "one.txt" (file-name-directory file)))
+        "a file of the saved session")
+       ((/= persp-auto-save-opt 0)
+        "Emacs would save its session")
+       (t "file only")))))
+
+(defun omacs-doom-resumed-nothing ()
+  "Say whether Emacs started empty, as it does with the auto-resume off.
+Return \"nothing\" when its frame shows the dashboard alone, no file is
+open, and omacs is not loaded.  Otherwise return what is seen."
+  (with-selected-frame (omacs-doom--client-frame)
+    (let ((windows (window-list nil 'nomini)))
+      (cond
+       ((featurep 'omacs)
+        "omacs is loaded")
+       ((cdr windows)
+        (format "%d windows" (length windows)))
+       ((not (eq (window-buffer (car windows)) (doom-fallback-buffer)))
+        (format "the window shows %S" (buffer-name (window-buffer (car windows)))))
+       ((seq-some #'buffer-file-name (buffer-list))
+        "a file is open")
+       (t "nothing")))))
+
+(defun omacs-doom-restored-session (root file label &optional scaled)
+  "Say whether the saved session is back with the conversation of ROOT in FILE.
+Return \"restored\" once omp runs on it again and its two buffers are shown
+under LABEL as Doom popups beside one.txt, which has the cursor.  Until
+then, and otherwise, return what is seen.  The pair has the sizes that
+omacs gives it.  With SCALED it need not: the session was saved from a
+frame of another size, and a saved layout is scaled to its frame."
+  (if (not (featurep 'omacs))
+      "omacs is not loaded"
+    (let ((session (car (omacs-sessions t))))
+      (cond
+       ((not session) "no conversation")
+       ((cdr (omacs-sessions t)) "more than one conversation")
+       ((not (omacs-session-startup-ready session))
+        (format "omp is %s" (omacs-session-activity session)))
+       ((not (equal (list (omacs-session-root session) (omacs-session-file session)
+                          (omacs-session-label session))
+                    (list root file label)))
+        (format "another conversation: %S %S %S" (omacs-session-root session)
+                (omacs-session-file session) (omacs-session-label session)))
+       (t
+        (with-selected-frame (omacs-doom--client-frame)
+          (condition-case failure
+              (pcase-let* ((code (seq-find (lambda (window) (not (+popup-window-p window)))
+                                           (window-list nil 'nomini)))
+                           (`(,output . ,input)
+                            (omacs-doom--assert-pair session code 'left (not scaled))))
+                (should (eq (window-buffer output) (omacs-session-transcript-buffer session)))
+                (should (eq (window-buffer input) (omacs-session-composer-buffer session)))
+                (should (equal (buffer-file-name (window-buffer code))
+                               (expand-file-name "one.txt" root)))
+                (should (eq (selected-window) code))
+                (should (get-file-buffer (expand-file-name "two.txt" root)))
+                ;; The conversation belongs to the restored workspace.
+                (should (persp-contain-buffer-p (window-buffer output)))
+                (should (persp-contain-buffer-p (window-buffer input)))
+                "restored")
+            (error (format "%S" failure)))))))))
+
 (defun omacs-doom-run-tests (word-wrap-module)
   "Run Doom ERT on a real frame and verify the expected WORD-WRAP-MODULE."
   (unless (eq (and (modulep! :editor word-wrap) t) word-wrap-module)

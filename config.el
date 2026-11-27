@@ -63,5 +63,74 @@ DIRECTION is `left', `right', `above' or `below'."
   '(markdown-header-face-5 :inherit (outline-5 bold))
   '(markdown-header-face-6 :inherit (outline-6 bold)))
 
+;; Emacs resumes the Doom session it was left with: the files and windows, and
+;; the omacs conversations in them.  This is "Reload last session"
+;; (`doom/quickload-session', `C-c q l') without its question.  An Emacs that
+;; is asked for a file shows that file only.
+(defvar my/session-auto-resume t
+  "Whether Emacs resumes the saved Doom session when it starts.
+Set it to nil, here or in local.el, and Emacs starts empty and re-opens
+no omacs conversation.  `C-c q l' reloads the session by hand either way.")
+
+(defvar my/session--save-opt nil
+  "Doom's `persp-auto-save-opt' while the saved session waits to be resumed.
+Doom saves the session of every Emacs that is left.  One that has not
+loaded the saved session would replace it with its own, so until it has,
+this Emacs does not save.")
+
+(defun my/session--resumed-h (&rest _)
+  "Let this Emacs save its session again: it has loaded the saved one."
+  (when my/session--save-opt
+    (setq persp-auto-save-opt my/session--save-opt
+          my/session--save-opt nil)
+    (remove-hook 'server-after-make-frame-hook #'my/session--client-frame-h)))
+
+(defun my/session--resume-in (frame)
+  "Resume the saved session in FRAME if FRAME was asked for nothing.
+Such a frame shows Doom's dashboard.  One that was asked for a file shows
+that file, and keeps showing it alone."
+  (when (and my/session--save-opt
+             (frame-live-p frame)
+             (get-buffer-window (doom-fallback-buffer) frame))
+    (with-selected-frame frame
+      (unwind-protect
+          (condition-case err
+              ;; A compositor that sizes windows has sized the frame by now,
+              ;; but Emacs has not applied that to its windows.  The message
+              ;; that this command shows first makes it do so, before the
+              ;; layout is put into the frame.
+              (doom/quickload-session t)
+            (error (message "Could not resume the Doom session: %s"
+                            (error-message-string err))))
+        ;; Also after a session file that could not be read: this Emacs
+        ;; replaces it when it is left, and Doom keeps the old one as a backup.
+        (my/session--resumed-h)))))
+
+(defun my/session--client-frame-h ()
+  "Resume the saved session in the new client frame if it is asked for nothing.
+Look from the event loop: the server shows the files of a client after
+it has run this hook."
+  (run-at-time 0 nil #'my/session--resume-in (selected-frame)))
+
+;; Appended, the hook runs after Doom has set up its workspaces, which hold
+;; the session.
+(add-hook! 'window-setup-hook :append
+  (defun my/session-auto-resume-h ()
+    "Resume the saved Doom session; a daemon does it in its first empty frame."
+    (when (and my/session-auto-resume
+               (bound-and-true-p persp-mode)
+               (file-readable-p (doom-session-file)))
+      (setq my/session--save-opt persp-auto-save-opt
+            persp-auto-save-opt 0)
+      (add-hook 'persp-after-load-state-functions #'my/session--resumed-h)
+      (if (daemonp)
+          (add-hook 'server-after-make-frame-hook #'my/session--client-frame-h)
+        (my/session--resume-in (selected-frame))))))
+
 (when (file-exists-p (expand-file-name "local.el" doom-user-dir))
   (load! "local.el"))
+
+;; After local.el, which may switch the flag off.  Without a saved Doom
+;; session, or when the conversation shown last is not in it, omacs re-opens
+;; that conversation itself.
+(setq omacs-reopen-last-session my/session-auto-resume)

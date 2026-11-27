@@ -25,6 +25,13 @@ cache_stage=
 cleanup() {
     if [ -n "$daemon_pid" ]; then
         kill "$daemon_pid" 2>/dev/null || :
+        # A graphical Emacs runs its exit hooks inside the handler of the
+        # signal, where a round trip to the display can wait for ever.
+        for attempt in $(seq 1 20); do
+            kill -0 "$daemon_pid" 2>/dev/null || break
+            sleep 0.5
+        done
+        kill -9 "$daemon_pid" 2>/dev/null || :
         wait "$daemon_pid" 2>/dev/null || :
     fi
     if [ -n "$cache_stage" ]; then
@@ -77,14 +84,14 @@ awk '/^[[:space:]]+;;neotree[[:space:]]/ { sub(/;;/, "") } { print }' \
     "$checkout/init.el" >"$sandbox/test-init.el"
 mv "$sandbox/test-init.el" "$checkout/init.el"
 
-# The real omp version line need not be the executable's only output.
-ln -s "$checkout/packages/omacs/test/fake-omp" "$sandbox/bin/omacs-test-omp"
+# The real omp version line need not be the executable's only output.  The
+# stand-in finds its replay code beside itself, so run it by its own path.
 cat >"$sandbox/bin/omp" <<'EOF'
 #!/bin/sh
 if [ "${1:-}" = --version ]; then
     printf '%s\n' 'omp stand-in startup diagnostic'
 fi
-exec "$(dirname -- "$0")/omacs-test-omp" "$@"
+exec "$(dirname -- "$0")/../checkout/packages/omacs/test/fake-omp" "$@"
 EOF
 chmod +x "$sandbox/bin/omp"
 
@@ -94,24 +101,100 @@ if [ -d "$cache" ]; then
     rsync -a --safe-links --exclude=/omacs "$cache/" "$repos/"
 fi
 
-test_profile() {
-    wrap=$1
-    socket=$sandbox/server
-    daemon_log=$sandbox/daemon-$wrap.log
-    # Background env directly so daemon_pid names Emacs, not a wrapper shell.
-    (run exec "$emacs" --init-directory "$emacsdir" --fg-daemon="$socket") \
-        >"$daemon_log" 2>&1 &
-    daemon_pid=$!
-    ready=false
+# Wait until the Emacs that was just started answers on $socket.  $1 says what
+# failed otherwise.
+await_server() {
     for attempt in $(seq 1 120); do
         if run "$timeout" 1 "$emacsclient" -s "$socket" --eval t >/dev/null 2>&1; then
-            ready=true
-            break
+            return 0
         fi
         kill -0 "$daemon_pid" 2>/dev/null || break
         sleep 0.5
     done
-    "$ready" || fail 'Emacs daemon did not start' "$daemon_log"
+    fail "$1" "$daemon_log"
+}
+
+start_daemon() {
+    socket=$sandbox/server
+    daemon_log=$1
+    # Background env directly so daemon_pid names Emacs, not a wrapper shell.
+    (run exec "$emacs" --init-directory "$emacsdir" --fg-daemon="$socket") \
+        >"$daemon_log" 2>&1 &
+    daemon_pid=$!
+    await_server 'Emacs daemon did not start'
+}
+
+stop_daemon() {
+    run "$timeout" 10 "$emacsclient" -s "$socket" --eval '(kill-emacs 0)' >/dev/null
+    for attempt in $(seq 1 60); do
+        kill -0 "$daemon_pid" 2>/dev/null || break
+        sleep 0.5
+    done
+    if kill -0 "$daemon_pid" 2>/dev/null; then
+        fail 'Emacs did not exit when it was asked to' "$daemon_log"
+    fi
+    wait "$daemon_pid"
+    last_daemon_pid=$daemon_pid
+    daemon_pid=
+}
+
+load_helpers() {
+    run "$timeout" 10 "$emacsclient" -s "$socket" --eval "
+      (load (expand-file-name \"packages/omacs/test/doom/startup.el\" doom-user-dir) nil t)" \
+        >/dev/null || fail 'Emacs could not load the Doom test helpers' "$daemon_log"
+}
+
+# Start Emacs as a launcher or a shell does, without a daemon.  $1 is its log;
+# the other arguments are the files it is asked for.  It takes the place of the
+# daemon in $socket, $daemon_pid and $daemon_log, so stop_daemon ends it too.
+# Doom starts the server of a graphical Emacs.
+start_emacs() {
+    socket=$sandbox/runtime/emacs/server
+    daemon_log=$1
+    shift
+    (run exec "$emacs" --init-directory "$emacsdir" -g 160x50 "$@") >"$daemon_log" 2>&1 &
+    daemon_pid=$!
+    await_server 'Emacs did not start'
+    load_helpers
+}
+
+# Give the daemon a graphical client frame, asked for the files in the
+# arguments, and the helpers of startup.el.
+open_frame() {
+    run "$timeout" 30 "$emacsclient" -s "$socket" -n -c -F \
+        '((width . 160) (height . 50) (menu-bar-lines . 0) (tool-bar-lines . 0) (tab-bar-lines . 0))' \
+        "$@" >/dev/null || fail 'Emacs could not create a client frame' "$daemon_log"
+    load_helpers
+}
+
+# Evaluate the form $1 until it returns the string $2.  $3 says what failed.
+await_state() {
+    for attempt in $(seq 1 60); do
+        state=$(run "$timeout" 10 "$emacsclient" -s "$socket" --eval "$1") ||
+            fail "Emacs could not report: $3" "$daemon_log"
+        [ "$state" != "\"$2\"" ] || return 0
+        sleep 0.5
+    done
+    fail "$3: $state" "$daemon_log"
+}
+
+# Evaluate the form $1 once and require the value $2.  $3 says what failed.
+expect_value() {
+    state=$(run "$timeout" 10 "$emacsclient" -s "$socket" --eval "$1") ||
+        fail "Emacs could not report: $3" "$daemon_log"
+    [ "$state" = "$2" ] || fail "$3: $state" "$daemon_log"
+}
+
+# Remove what an Emacs leaves for the next one: the conversation that omacs
+# wrote down and Doom's saved session.  The next Emacs then starts empty, and
+# without loading omacs.
+forget_saved_state() {
+    rm -f -- "$state_file" "$session_file"
+}
+
+test_profile() {
+    wrap=$1
+    start_daemon "$sandbox/daemon-$wrap.log"
     result=$(run "$timeout" 90 "$emacsclient" -s "$socket" --eval "
       (progn
         (load (expand-file-name \"packages/omacs/test/doom/startup.el\" doom-user-dir)
@@ -122,9 +205,129 @@ test_profile() {
         '"Doom ERT: '*', 0 unexpected"') printf '%s\n' "$result" | tr -d '"' ;;
         *) fail "Doom ERT suite failed: $result" "$daemon_log" ;;
     esac
-    run "$timeout" 10 "$emacsclient" -s "$socket" --eval '(kill-emacs 0)' >/dev/null
-    wait "$daemon_pid"
-    daemon_pid=
+    state_file=$(run "$timeout" 10 "$emacsclient" -s "$socket" --eval \
+        '(expand-file-name omacs-last-session-file)' | tr -d '"')
+    session_file=$(run "$timeout" 10 "$emacsclient" -s "$socket" --eval \
+        '(expand-file-name (doom-session-file))' | tr -d '"')
+    stop_daemon
+    forget_saved_state
+}
+
+# omacs writes down the conversation that was shown last and re-opens it when
+# Emacs starts.  Write one down as an Emacs that is gone would have left it,
+# with no Doom session saved beside it, and give the daemon its first frame.
+test_reopen() {
+    project=$sandbox/reopen-project
+    saved=$sandbox/reopen-session.jsonl
+    mkdir -p "$project"
+    : >"$saved"
+    # The conversation was the second of its project: its buffers keep that name.
+    printf '["%s/","%s",%s,"reopen-project<2>"]\n' "$project" "$saved" "$last_daemon_pid" \
+        >"$state_file"
+    start_daemon "$sandbox/daemon-reopen.log"
+    # A daemon waits for its first frame before it starts omp.
+    expect_value "(if (featurep 'omacs) (length (omacs-sessions t)) 'not-loaded)" 0 \
+        'Doom did not load omacs for the conversation to re-open'
+    open_frame
+    await_state \
+        "(omacs-doom-reopened-conversation \"$project/\" \"$saved\" \"reopen-project<2>\")" \
+        reopened 'Emacs did not re-open the last conversation'
+    printf 'Emacs re-opened the last conversation at startup.\n'
+    stop_daemon
+    forget_saved_state
+}
+
+# This repository's config.el resumes Doom's saved session when Emacs starts:
+# the files, and the conversation with its two buffers, in the windows they
+# had.  An Emacs that is asked for a file shows that file only, and leaves the
+# saved session as it is.
+test_resume() {
+    project=$sandbox/saved-project
+    saved=$sandbox/saved-session.jsonl
+    kept=$sandbox/doom-session.kept
+    # The conversation was the second of its project.  Saved windows know its
+    # buffers by that name.
+    label='saved-project<2>'
+    restored="(omacs-doom-restored-session \"$project/\" \"$saved\" \"$label\")"
+    file_only="(omacs-doom-shows-only \"$project/three.txt\")"
+    omacs_loaded="(if (featurep 'omacs) 'loaded 'not-loaded)"
+    mkdir -p "$project"
+    printf 'one\n' >"$project/one.txt"
+    printf 'two\n' >"$project/two.txt"
+    printf 'three\n' >"$project/three.txt"
+    : >"$saved"
+
+    # Leave Emacs with two files and a conversation.
+    start_daemon "$sandbox/daemon-save.log"
+    open_frame
+    await_state "(omacs-doom-prepare-saved-session \"$project/\" \"$saved\" \"$label\")" \
+        prepared 'Emacs did not show the conversation to save'
+    stop_daemon
+    [ -s "$session_file" ] || fail 'Doom did not save its session' "$daemon_log"
+    cp -- "$session_file" "$kept"
+
+    # A daemon whose client asks for a file, as "emacsclient -n -c FILE" does.
+    start_daemon "$sandbox/daemon-file.log"
+    open_frame "$project/three.txt"
+    await_state "$file_only" 'file only' \
+        'A client that asked for a file did not get that file alone'
+    stop_daemon
+    cmp -s -- "$session_file" "$kept" ||
+        fail 'A daemon whose client asked for a file replaced the saved session' "$daemon_log"
+    printf 'A client that asked for a file got that file alone.\n'
+
+    # Without the conversation that omacs wrote down, only Doom's saved
+    # session can bring it back.  omacs stays unloaded until a client asks
+    # for nothing.
+    rm -f -- "$state_file"
+    start_daemon "$sandbox/daemon-resume.log"
+    expect_value "$omacs_loaded" not-loaded 'omacs was loaded before a client asked for anything'
+    open_frame
+    await_state "$restored" restored 'Emacs did not resume the saved session'
+    stop_daemon
+    printf "Emacs resumed Doom's saved session with its conversation.\n"
+
+    # That Emacs wrote the conversation down.  The next one has two reasons
+    # to re-open it, and does so once.
+    [ -s "$state_file" ] || fail 'Emacs did not write down its conversation' "$daemon_log"
+    start_daemon "$sandbox/daemon-both.log"
+    open_frame
+    await_state "$restored" restored \
+        'Emacs did not resume a session whose conversation omacs had written down too'
+    stop_daemon
+    printf 'Emacs resumed it once when omacs had written the conversation down too.\n'
+
+    # Without a daemon, asked for nothing.  Its frame has another size than
+    # the client frame that the session was saved from.
+    scaled="(omacs-doom-restored-session \"$project/\" \"$saved\" \"$label\" t)"
+    start_emacs "$sandbox/emacs-resume.log"
+    await_state "$scaled" restored 'Emacs started without a daemon did not resume the session'
+    stop_daemon
+    printf 'Emacs started without a daemon resumed it as well.\n'
+
+    # Without a daemon, asked for a file: that file, and omacs not even loaded.
+    cp -- "$session_file" "$kept"
+    start_emacs "$sandbox/emacs-file.log" "$project/three.txt"
+    await_state "$file_only" 'file only' 'Emacs started on a file did not show that file alone'
+    expect_value "$omacs_loaded" not-loaded 'Emacs started on a file loaded omacs'
+    stop_daemon
+    cmp -s -- "$session_file" "$kept" ||
+        fail 'Emacs started on a file replaced the saved session' "$daemon_log"
+    printf 'Emacs started on a file showed that file alone and kept the saved session.\n'
+
+    # The flag off, where a user sets it: Emacs starts empty.  The session
+    # still comes back when it is asked for.
+    printf '(setq my/session-auto-resume nil)\n' >"$checkout/local.el"
+    start_emacs "$sandbox/emacs-off.log"
+    await_state '(omacs-doom-resumed-nothing)' nothing \
+        'Emacs resumed something with the auto-resume off'
+    run "$timeout" 30 "$emacsclient" -s "$socket" --eval '(omacs-doom-load-saved-session)' \
+        >/dev/null || fail 'Doom could not reload its saved session' "$daemon_log"
+    await_state "$scaled" restored 'Reloading the session by hand did not bring it back'
+    stop_daemon
+    rm -f -- "$checkout/local.el"
+    printf 'With the auto-resume off Emacs started empty, and reloaded the session when asked.\n'
+    forget_saved_state
 }
 
 cd "$sandbox"
@@ -192,6 +395,12 @@ fi
 
 printf 'Starting Emacs with Doom word-wrap enabled...\n'
 test_profile t
+
+printf 'Starting Emacs with a conversation to re-open...\n'
+test_reopen
+
+printf 'Leaving Emacs with a session and starting it again...\n'
+test_resume
 
 # Neither setup nor Emacs should produce a private or generated file that
 # would show up in the next Git manifest.  Apply the real repository's ignore

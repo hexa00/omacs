@@ -33,6 +33,33 @@ selected window. =C-c l= opens the same command map in omacs modes. Use
 =C-c j h= for the session tree, =C-c j o= for the todo editor, =C-c j RET=
 to answer a request, and =C-c j k= to interrupt.
 
+Emacs resumes the Doom session it was left with: the files and windows, and
+the conversations in them, each with its history. This repository's
+=config.el= does it by running "Reload last session" (=C-c q l=) when Emacs
+starts. An Emacs or a client that is asked for a file or a directory shows
+that only. A daemon resumes the session in the first client frame that is
+asked for nothing. To start empty, put =(setq my/session-auto-resume nil)=
+in =local.el=; =C-c q l= still reloads the session by hand.
+
+Doom saves the session when Emacs is left. An Emacs that has not resumed the
+saved session, such as one that was started on a file, leaves it as it is;
+=C-c q s= saves by hand. With two Emacs, the saved session is that of the
+one left last.
+
+A saved Doom session keeps its conversations. Resuming it brings each one
+back with its history, and shows the transcript and the composer where they
+were, beside the files. A conversation that was hidden comes back hidden.
+One that was stopped with =C-c j x= before Emacs was left is not in the
+saved session; one that is stopped later is started again by the reload. A
+conversation that another Emacs shows, or that another omp has taken up
+meanwhile, is not started, and the echo area says so. The text of a draft
+that Emacs was left with is not saved.
+
+When the saved session lacks the conversation that was shown last, omacs
+re-opens that one itself (=omacs-reopen-last-session=, which =config.el=
+sets from the same flag), and puts the cursor in its composer unless a file
+has it.
+
 In popup layouts, =C-x o= stays in code windows or exits the conversation;
 =C-x p= enters the transcript and cycles between the transcript and composer.
 =C-x 1= in code closes other code windows and leaves the conversation alone.

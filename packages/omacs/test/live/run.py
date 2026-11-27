@@ -38,7 +38,7 @@ STEPS = {
     5: 'Preserve unsaved text and flag conflict', 6: 'Follow to another file without changing focus',
     7: 'Queue, multiline, edit, and scope C-g', 8: 'Deny, approve, and child edit approvals',
     9: 'Ask validation and submitted value', 10: 'Refuse /plan and draw /context',
-    11: 'Ranked model picker and header change', 12: 'No process on exit and named session in picker',
+    11: 'Ranked model picker and header change', 12: 'No process on exit and the session back after restart',
     13: 'SIGKILL, retained draft, restart button', 14: 'SSH terminal and Shift-Enter behavior',
     'CAPF': 'Completion popup, selected candidate, and RET',
 }
@@ -152,7 +152,7 @@ class Live:
             time.sleep(.1)
         raise AssertionError(f'Loopback SSH could not start: {result.stderr.strip()}')
 
-    def start(self, *, extra_env=None):
+    def start(self, *, extra_env=None, file=True):
         self.server.unlink(missing_ok=True)
         init = HOME / '.config' / 'emacs' if self.doom else self.dir / 'init'
         if self.doom:
@@ -167,8 +167,17 @@ class Live:
             env['OMACS_LIVE_DEPTH_CONFIG'] = str(self.dir.parent / 'depth.yml')
         if extra_env:
             env.update(extra_env)
+        # The machine's Doom saves workspaces, recent files and histories for
+        # its next start.  What this Emacs leaves goes to the evidence instead.
+        state = []
+        if self.doom:
+            env['OMACS_DOOM_STATE'] = str(self.dir / 'doom-state')
+            state = ['-l', str(HERE / 'doom-state.el')]
+        # Asked for a file, Emacs shows that file only.  Asked for nothing,
+        # the machine's Doom resumes the session it was left with.
+        asked = [str(WORK / 'README.txt')] if file else []
         argv = [EMACS, *([] if self.doom else ['-Q']), '--init-directory', str(init),
-                '-L', str(HERE.parents[1]), '-l', str(HERE / 'probe.el'), str(WORK / 'README.txt')]
+                '-L', str(HERE.parents[1]), *state, '-l', str(HERE / 'probe.el'), *asked]
         if self.gui:
             argv[1:1] = ['--geometry', '175x50+0+0', '--title', X_FRAME_TITLE]
             launch = ['xvfb-run', '-a', '-s', '-screen 0 1920x1080x24', '/bin/sh', '-c',
@@ -189,7 +198,7 @@ class Live:
             if self.server.exists():
                 try:
                     state = self.snapshot()
-                    if selected(state).get('file') == str(WORK / 'README.txt'):
+                    if not file or selected(state).get('file') == str(WORK / 'README.txt'):
                         expect(bool(state['graphical']) == self.gui, 'Wrong frame kind')
                         expect(bool(state['doom']) == self.doom, 'Wrong Emacs configuration')
                         expect(not state['evil'], 'Acceptance requires Emacs bindings, without Evil')
@@ -203,7 +212,8 @@ class Live:
                                         check=False).stdout.strip() == '1':
                 break
             time.sleep(.2)
-        raise AssertionError('Emacs failed to start on the intended project buffer')
+        raise AssertionError('Emacs failed to start on the intended project buffer' if file
+                             else 'Emacs failed to start')
 
     def start_xterm(self):
         self.note(transport='xterm/Xvfb -> tmux -> loopback SSH')
@@ -895,10 +905,42 @@ class Live:
         if self.snapshot()['session']['name'] != self.title:
             self.name_session()
         self.select('code')
+        left = self.snapshot()
+        journal = expect(left['session']['file'], 'Step 12 needs an existing session journal')
+        shown = expect(selected(left).get('file'), 'Step 12 needs a file in the code window')
         pid, cwd = self.exit_with_omp()
-        self.start()
-        self.resume_named(self.title, 'session-picker')
-        return f'omp PID {pid}, cwd {cwd}, absent after exit'
+        if self.doom:
+            # The repository's config.el resumes Doom's saved session.  Asked
+            # for a file, Emacs shows that file, resumes nothing, and leaves
+            # the saved session as it is.
+            saved = self.dir / 'doom-state' / 'workspaces' / 'autosave'
+            expect(saved.exists(), 'Doom saved no session when Emacs was left')
+            session = saved.read_bytes()
+            self.start()
+            state = self.snapshot()
+            expect(state['session'] is None
+                   and not any(w['kind'] in ('transcript', 'composer') for w in state['windows']),
+                   'Emacs started on a file re-opened a conversation')
+            self.observe('file-only', state)
+            self.exit_emacs(interactive=True)
+            expect(saved.read_bytes() == session, 'Emacs started on a file replaced the saved session')
+            # Asked for nothing, it resumes the session it was left with.
+            self.start(file=False)
+            state = self.until(lambda s: (s['session'] or {}).get('file') == journal
+                               and s['session']['activity'] == 'idle' and s,
+                               'Emacs did not resume the session it was left with', 45, 'resumed-session')
+            expect(state['session']['name'] == self.title, 'Emacs resumed another conversation')
+            expect(state['session']['pid'] != pid, 'The resumed conversation has no omp of its own')
+            expect(window(state, 'transcript') and window(state, 'composer'),
+                   'The resumed conversation is not shown')
+            expect(selected(state).get('file') == shown,
+                   'The resumed session did not put the cursor back in the file it was left in')
+            how = 'started on a file it showed that file alone; started plainly it resumed the session'
+        else:
+            self.start()
+            self.resume_named(self.title, 'session-picker')
+            how = 'resumed from the picker'
+        return f'omp PID {pid}, cwd {cwd}, absent after exit; {how}'
 
     def exit_with_omp(self):
         pid = expect((self.snapshot()['session'] or {}).get('pid'),

@@ -109,15 +109,79 @@
 
 (add-hook 'omacs-transcript-mode-hook #'+omacs--real-transcript-h)
 
+(defvar +omacs--restoring-workspace nil
+  "Non-nil while a conversation of a saved workspace is re-opened.")
+
+(defun +omacs--save-workspace-buffer (buffer)
+  "Describe conversation BUFFER for the workspaces that persp-mode saves.
+Return nil for any other buffer, and for a conversation that was stopped."
+  (when (featurep 'omacs)
+    (when-let* ((kind (car (memq (buffer-local-value 'omacs-buffer-kind buffer)
+                                 '(transcript composer))))
+                (session (buffer-local-value 'omacs-buffer-session buffer))
+                ((memq session (omacs-sessions t))))
+      (list 'def-omacs-buffer kind (omacs-session-label session)
+            (omacs-session-root session) (omacs-session-file session)))))
+
+(defun +omacs--load-workspace-buffer (saved)
+  "Return the conversation buffer that SAVED describes, with its session.
+SAVED comes from `+omacs--save-workspace-buffer'.  Run omp again on the
+conversation unless Emacs has it open.  Return nil when SAVED describes
+something else, and when the conversation cannot be re-opened."
+  (pcase saved
+    ((and `(def-omacs-buffer ,kind ,label ,root ,file)
+          (guard (and (memq kind '(transcript composer)) (stringp label))))
+     (require 'omacs)
+     (when-let* ((session (let ((+omacs--restoring-workspace t))
+                            (omacs-sessions-reopen root file :label label))))
+       ;; Make both buffers: a saved window finds either by its name.
+       (let ((transcript (omacs-transcript-buffer session t))
+             (composer (omacs-composer-buffer session t)))
+         (if (eq kind 'composer) composer transcript))))))
+
 (when (modulep! :ui workspaces)
   (add-hook 'omacs-session-change-functions #'+omacs--session-workspace-h)
   (add-hook 'omacs-conversation-display-functions #'+omacs--attach-pair)
   (add-hook 'omacs-auxiliary-display-functions #'+omacs--attach-window)
   (add-hook 'omacs-files-display-functions #'+omacs--attach-window)
-  (add-hook 'persp-activated-functions #'+omacs--restore-workspace-windows-h))
+  (add-hook 'persp-activated-functions #'+omacs--restore-workspace-windows-h)
+  ;; A saved Doom session keeps its conversations.  persp-mode saves which
+  ;; windows show them; these two say how to save and re-open the buffers.
+  ;; They are defined here, not autoloaded: a function that persp-mode
+  ;; cannot call would fail the save when Emacs is left.
+  (after! persp-mode
+    (add-hook 'persp-save-buffer-functions #'+omacs--save-workspace-buffer)
+    (add-hook 'persp-load-buffer-functions #'+omacs--load-workspace-buffer))
+  ;; Emacs and Doom begin to save the side of a side window when a command
+  ;; first makes one.  An Emacs whose side windows all came from a restored
+  ;; session would save the pair as ordinary windows for the next one.
+  (dolist (parameter '(window-side window-slot window-vslot))
+    (add-to-list 'window-persistent-parameters (cons parameter 'writable))))
 
 (when (modulep! :ui modeline)
   (after! omacs (omacs-modeline-mode 1)))
+
+(defun +omacs--reopen-last-session-h ()
+  "Load omacs at startup when it has a conversation to re-open.
+The user asks for that with `omacs-reopen-last-session'.  With no
+conversation written down, and in an Emacs that was asked for a file,
+omacs stays unloaded until it is used."
+  (when (and (not noninteractive)
+             (bound-and-true-p omacs-reopen-last-session)
+             ;; An Emacs asked for a file or a directory re-opens nothing;
+             ;; omacs applies the same rule.  A daemon learns from each
+             ;; client frame what that frame was asked for.
+             (or (daemonp)
+                 (not (or (buffer-file-name (window-buffer))
+                          (buffer-local-value 'list-buffers-directory (window-buffer)))))
+             ;; omacs is not loaded: spell out the default of its option.
+             (file-exists-p (or (bound-and-true-p omacs-last-session-file)
+                                (locate-user-emacs-file "omacs-last-session"))))
+    (require 'omacs)
+    (omacs-sessions-reopen-last-after-startup)))
+
+;; This hook runs after the user's config.el, where the option is set.
+(add-hook 'doom-after-init-hook #'+omacs--reopen-last-session-h)
 
 (when (modulep! :editor word-wrap)
   (add-hook 'omacs-transcript-mode-hook #'+omacs--enable-word-wrap-h)
