@@ -31,6 +31,11 @@
 ;; `omacs-tree' displays the current journal in `omacs-tree-mode'.
 ;; `omacs-rewind', `omacs-branch', `omacs-fork' and `omacs-label' work
 ;; on tree entries and transcript user messages, or ask for a prompt.
+;; `omacs-sessions-reopen' returns a session for a saved conversation,
+;; running omp on it again when this Emacs has none.  With
+;; `omacs-reopen-last-session' set, the conversation shown last is
+;; written down, and `omacs-sessions-reopen-last-after-startup' re-opens
+;; it when Emacs starts; `omacs-sessions-reopen-last' does so at once.
 
 ;;; Code:
 
@@ -325,6 +330,278 @@ is `unknown', not `free'.  No lease is taken and nothing is written."
   "Observe FILE's current lease as `held', `free' or `unknown'."
   (gethash file (omacs-sessions--leases (list file) omacs-sessions--open-lease-seconds)))
 
+;; The conversation shown last
+
+(defvar omacs-sessions--last-noted nil
+  "The cons (STATE-FILE . RECORD) of the last write to `omacs-last-session-file'.
+RECORD is (ROOT SESSION-FILE LABEL), or nil for no conversation.")
+
+(defvar omacs-sessions--reopen-scheduled nil
+  "Non-nil once this Emacs was asked to re-open the last conversation.")
+
+(defun omacs-sessions--write-last (record)
+  "Write RECORD down as the conversation shown last.
+RECORD is a list (ROOT SESSION-FILE LABEL); this Emacs is named as the one
+that has it open.  With a nil RECORD, write down that there is none."
+  (condition-case err
+      (let ((file (expand-file-name omacs-last-session-file))
+            (coding-system-for-write 'utf-8-unix))
+        (if (not record)
+            (delete-file file)
+          (make-directory (file-name-directory file) t)
+          (pcase-let ((`(,root ,session-file ,label) record))
+            (with-file-modes #o600
+              (write-region
+               (concat (json-serialize (vector root session-file (emacs-pid) label)) "\n")
+               nil file nil 'silent))))
+        (setq omacs-sessions--last-noted (cons file record)))
+    (error (omacs-log "Cannot save the last omacs conversation: %s"
+                      (error-message-string err)))))
+
+(defun omacs-sessions--note-last (&optional forget)
+  "Write down the most recently shown conversation that omp has named a file for.
+With FORGET, write down that there is none when no conversation has one;
+otherwise keep what is written."
+  (when omacs-reopen-last-session
+    (let* ((session (seq-find #'omacs-session-file (omacs-sessions t)))
+           (record (and session
+                        (list (omacs-session-root session) (omacs-session-file session)
+                              (omacs-session-label session)))))
+      (when (and (or record forget)
+                 (not (equal omacs-sessions--last-noted
+                             (cons (expand-file-name omacs-last-session-file) record))))
+        (omacs-sessions--write-last record)))))
+
+(defun omacs-sessions--last-changed (_session what _data)
+  "Note the conversation shown last when the change WHAT may have replaced it."
+  (when (memq what '(current identity))
+    (omacs-sessions--note-last)))
+
+(defun omacs-sessions--last-record ()
+  "Return the conversation written down as shown last, or nil.
+The value is (ROOT SESSION-FILE PID LABEL); PID is the process of the
+Emacs that wrote it, and LABEL names the session and its buffers."
+  (let ((record (condition-case nil
+                    (with-temp-buffer
+                      (insert-file-contents (expand-file-name omacs-last-session-file))
+                      (json-parse-buffer :array-type 'list))
+                  (error nil))))
+    (pcase record
+      ((and `(,root ,file ,pid ,label)
+            (guard (and (stringp root) (stringp file) (integerp pid) (stringp label))))
+       record))))
+
+(defun omacs-sessions--saved-name-p (name)
+  "Return non-nil if NAME is an absolute file name of this machine."
+  (and (omacs-local-file-name-p name) (file-name-absolute-p name)))
+
+(defun omacs-sessions--written-p (session)
+  "Return non-nil if omp has written the session file of SESSION."
+  (when-let* ((file (omacs-session-file session)))
+    (file-regular-p file)))
+
+(defun omacs-sessions--with-buffers ()
+  "Return the sessions of this Emacs and the stopped ones whose buffers remain.
+`omacs-kill-session' forgets a session and leaves its buffers."
+  (let ((sessions (omacs-sessions t))
+        (left nil))
+    (dolist (buffer (buffer-list))
+      (when-let* ((session (buffer-local-value 'omacs-buffer-session buffer))
+                  ((not (memq session sessions)))
+                  ((not (memq session left))))
+        (push session left)))
+    (append sessions (nreverse left))))
+
+(defun omacs-sessions--revive (session)
+  "Run omp again for SESSION if it is stopped, in the buffers it has.
+Return SESSION."
+  (cond
+   ((omacs-session-live-p session))
+   ((omacs-sessions--written-p session)
+    (omacs-session-restart session))
+   (t
+    ;; omp named a session file and never wrote it: nothing to resume.
+    (setf (omacs-session-file session) nil)
+    (omacs-session-retry-start session)))
+  session)
+
+(defun omacs-sessions--session-of (root file label)
+  "Return the session this Emacs has on a saved conversation, or nil.
+The conversation is the one in session FILE.  With a nil FILE it is the
+one of ROOT that has said nothing, under LABEL if LABEL is non-nil.  A
+stopped session whose buffers remain counts."
+  (seq-find (lambda (session)
+              (if file
+                  ;; omp may continue FILE in a file beside it.
+                  (member file (list (omacs-session-file session)
+                                     (omacs-session-get session :reopened-from)))
+                (and (equal (omacs-session-root session) root)
+                     (or (null label) (equal (omacs-session-label session) label))
+                     (not (omacs-sessions--written-p session)))))
+            (omacs-sessions--with-buffers)))
+
+(defun omacs-sessions--not-reopened (root where)
+  "Say that the conversation of ROOT is open WHERE and was left alone.
+Return nil."
+  (message "omacs: the conversation of %s is open in another %s and was not re-opened"
+           (file-name-nondirectory (directory-file-name root)) where)
+  nil)
+
+(cl-defun omacs-sessions-reopen (root file &key label)
+  "Return a running session for the saved conversation of ROOT in session FILE.
+Use a session again that this Emacs has on the conversation, and run
+omp for it again when it is stopped: its buffers have the names that
+saved windows look for.  Otherwise run omp on FILE, with the model and
+the thinking level saved in it.  When FILE is nil or does not exist,
+the conversation has said nothing yet: start a new session in ROOT.
+LABEL names a new session as `omacs-session-start' describes, and tells
+two conversations of ROOT apart that have said nothing.
+
+Return nil and start nothing when ROOT is not a directory of this
+machine, when FILE is not a file name of this machine, when another
+Emacs shows the conversation, and when omp would have to be run on a
+session file whose lease another omp holds."
+  (when (and (omacs-sessions--saved-name-p root) (file-directory-p root)
+             (or (null file) (omacs-sessions--saved-name-p file)))
+    (let* ((root (file-name-as-directory (expand-file-name root)))
+           (saved file)
+           (file (and file (file-regular-p file) file))
+           (known (omacs-sessions--session-of root file label)))
+      (cond
+       ;; A session that runs here needs no omp, whoever else has the file.
+       ((and known (omacs-session-live-p known))
+        known)
+       ((and saved (omacs-sessions--shown-in-another-emacs-p saved))
+        (omacs-sessions--not-reopened root "Emacs"))
+       (t
+        (let* ((journal (if known
+                            (and (omacs-sessions--written-p known) (omacs-session-file known))
+                          file))
+               (held (and journal
+                          (eq (gethash journal (omacs-sessions-leases (list journal))) 'held)))
+               ;; Emacs waited for omp's answer, and timers ran meanwhile:
+               ;; another caller may have re-opened the conversation.
+               (known (omacs-sessions--session-of root file label)))
+          (cond
+           ((and known (omacs-session-live-p known))
+            known)
+           (held
+            (omacs-sessions--not-reopened root "omp"))
+           (known
+            (omacs-sessions--revive known))
+           ((not file)
+            (omacs-session-start root :label label))
+           (t
+            ;; As for a restart, the session file decides the model and
+            ;; the thinking level, not the defaults for new sessions.
+            (let ((session (omacs-session-start root :resume file :model nil
+                                                :thinking nil :label label)))
+              (omacs-session-put session :reopened-from file)
+              session)))))))))
+
+(defun omacs-sessions--other-emacs-p (pid)
+  "Return non-nil if the process PID is another Emacs that still runs.
+A process counts as an Emacs when it runs under the name this one runs
+under.  The system may have given the number of an Emacs that is gone to
+another one: the conversation is then left alone, which loses nothing."
+  (and (/= pid (emacs-pid))
+       (when-let* ((attributes (process-attributes pid)))
+         (equal (alist-get 'comm attributes)
+                (alist-get 'comm (process-attributes (emacs-pid)))))))
+
+(defun omacs-sessions--shown-in-another-emacs-p (file)
+  "Return non-nil if another Emacs that still runs wrote FILE down as shown last.
+omp takes its lease at the first write, so an Emacs that only shows a
+conversation is known by this record alone."
+  (pcase (omacs-sessions--last-record)
+    (`(,_root ,noted ,pid ,_label)
+     (and (equal noted file) (omacs-sessions--other-emacs-p pid)))))
+
+(defun omacs-sessions--show-reopened (session)
+  "Show the re-opened SESSION and move to its composer.
+A window that visits a file keeps the cursor, and so does the minibuffer.
+In the `here' layout the conversation would take that window: it stays
+hidden there until `omacs-toggle' shows it."
+  (let* ((buffer (window-buffer (selected-window)))
+         (keep (or (buffer-file-name buffer) (minibufferp buffer))))
+    (unless (and keep (eq omacs-layout 'here))
+      (let ((composer (cdr (omacs-show-conversation session))))
+        (unless keep
+          (select-window composer))))))
+
+(defun omacs-sessions-reopen-last ()
+  "Re-open the conversation written down as shown last, and show it.
+Give its session the label it had: saved windows find its buffers by
+their names.  Return the session.  Return nil and do nothing when none
+is written down, when this Emacs has a conversation already, and when
+`omacs-sessions-reopen' returns nil."
+  (pcase-let ((`(,root ,file ,_pid ,label) (omacs-sessions--last-record)))
+    (unless (or (not root) (omacs-sessions t))
+      (when-let* ((session (omacs-sessions-reopen root file :label label)))
+        (omacs-sessions--show-reopened session)
+        session))))
+
+(defun omacs-sessions--reopen-last-reporting ()
+  "Re-open the last conversation; report a failure instead of signaling it."
+  (condition-case err
+      (omacs-sessions-reopen-last)
+    (error (message "omacs: could not re-open the last conversation: %s"
+                    (error-message-string err)))))
+
+(defvar omacs-sessions--client-timer nil
+  "Timer that re-opens the last conversation for the client being handled.
+`server-after-make-frame-hook' makes it.  `server-switch-hook', which the
+server runs right after that hook for a client with files, cancels it.")
+
+(defun omacs-sessions--asked-for-file-p ()
+  "Return non-nil if Emacs was asked for a file: the selected window shows one.
+A directory counts.  Ask when the command line has been read."
+  (let ((shown (window-buffer (selected-window))))
+    (or (buffer-file-name shown)
+        (buffer-local-value 'list-buffers-directory shown))))
+
+(defun omacs-sessions--client-files-h ()
+  "Leave the client alone that the server is handling: it asked for files."
+  (when omacs-sessions--client-timer
+    (cancel-timer omacs-sessions--client-timer)
+    (setq omacs-sessions--client-timer nil)))
+
+(defun omacs-sessions--reopen-last-for-client ()
+  "Re-open the last conversation for a client that asked for no file."
+  (remove-hook 'server-after-make-frame-hook #'omacs-sessions--client-frame-h)
+  (remove-hook 'server-switch-hook #'omacs-sessions--client-files-h)
+  (omacs-sessions--reopen-last-reporting))
+
+(defun omacs-sessions--client-frame-h ()
+  "Re-open the last conversation for the client that the server is handling.
+`omacs-sessions--client-files-h' takes this back when the client asked
+for files."
+  (setq omacs-sessions--client-timer
+        (run-with-idle-timer 0 nil #'omacs-sessions--reopen-last-for-client)))
+
+(defun omacs-sessions-reopen-last-after-startup ()
+  "Re-open the conversation shown last once the startup of Emacs is over.
+Do nothing unless `omacs-reopen-last-session' is set, nothing in a batch
+Emacs, and nothing in an Emacs that was asked for a file: it shows that
+file only.  Wait until Emacs is idle.  A daemon waits for the first
+client that asks for no file.  Only the first call in an Emacs has an
+effect."
+  (when (and omacs-reopen-last-session (not noninteractive)
+             (not omacs-sessions--reopen-scheduled))
+    (setq omacs-sessions--reopen-scheduled t)
+    (cond
+     ((daemonp)
+      (add-hook 'server-after-make-frame-hook #'omacs-sessions--client-frame-h)
+      (add-hook 'server-switch-hook #'omacs-sessions--client-files-h))
+     ((not (omacs-sessions--asked-for-file-p))
+      (run-with-idle-timer 0 nil #'omacs-sessions--reopen-last-reporting)))))
+
+(add-hook 'omacs-session-change-functions #'omacs-sessions--last-changed)
+
+;; Loaded from the init file, omacs re-opens the last conversation itself.
+(unless (or after-init-time noninteractive)
+  (add-hook 'emacs-startup-hook #'omacs-sessions-reopen-last-after-startup))
+
 ;; Commands
 
 (defun omacs-sessions--continue-p ()
@@ -587,7 +864,9 @@ SESSION defaults to the conversation of the current buffer or project."
   (interactive)
   (omacs-session-stop (omacs-sessions--require-session session)
                       (lambda (stopped _description)
-                        (omacs-session-forget stopped))))
+                        (omacs-session-forget stopped)
+                        ;; A conversation the user stopped is not re-opened.
+                        (omacs-sessions--note-last t))))
 
 ;;;###autoload
 (defun omacs-rename-session (name &optional session)

@@ -121,7 +121,8 @@
   "Abnormal hook called with SESSION, WHAT changed, and event-specific DATA.
 Core events include activity, stalled, identity, model, stats, queue, commands,
 todos, modes, usage-limit, goal, message, tool-call, ticket, notice, shell-end,
-branch-summary, conversation-changed, resync, exit-queue, and exit.
+branch-summary, conversation-changed, resync, current, exit-queue, and exit.
+The current event tells that SESSION became the one shown most recently.
 The exit-queue DATA is the list of queued texts, steering first.")
 
 (defvar omacs-session-startup-functions nil
@@ -194,8 +195,11 @@ BUFFER defaults to the current buffer."
 (defun omacs-session-set-current (session)
   "Record that SESSION was shown most recently."
   (when (or (omacs-session-live-p session) (memq session omacs-session--registry))
-    (setq omacs-session--registry (cons session (delq session omacs-session--registry)))
-    (omacs-session--arm-idle session)))
+    (let ((moved (not (eq session (car omacs-session--registry)))))
+      (setq omacs-session--registry (cons session (delq session omacs-session--registry)))
+      (omacs-session--arm-idle session)
+      (when moved
+        (omacs-session-notify session 'current)))))
 
 (defun omacs-session-forget (session)
   "Remove SESSION from the registry without altering its process or views."
@@ -208,14 +212,19 @@ BUFFER defaults to the current buffer."
             (if (memq kind '(rpc stderr)) " " "") kind (omacs-session-label session)
             (if id (format "/%s" id) ""))))
 
-(defun omacs-session--allocate-label (root)
+(defun omacs-session--allocate-label (root &optional wanted)
+  "Return a label for a new session of ROOT that no other session has.
+It is WANTED when that is free, else the name of ROOT's directory, with
+a number appended while another session has the label."
   (let* ((base (file-name-nondirectory (directory-file-name root)))
          (taken (mapcar #'omacs-session-label omacs-session--registry))
-         (label base)
+         (label (or wanted base))
          (counter 1))
     (dolist (buffer (buffer-list))
       (when-let* ((session (buffer-local-value 'omacs-buffer-session buffer)))
         (push (omacs-session-label session) taken)))
+    (when (member label taken)
+      (setq label base))
     (while (member label taken)
       (setq label (format "%s<%d>" base (cl-incf counter))))
     label))
@@ -255,15 +264,18 @@ BUFFER defaults to the current buffer."
 
 (cl-defun omacs-session-start (root &key resume continue (model omacs-default-model)
                                   (thinking omacs-default-thinking)
-                                  (approval-mode omacs-approval-mode))
+                                  (approval-mode omacs-approval-mode)
+                                  label)
   "Start a session from ROOT and return it in the `starting' state.
 RESUME is a saved session file; CONTINUE resumes the most recent session.
-MODEL, THINKING, and APPROVAL-MODE override the corresponding customization."
+MODEL, THINKING, and APPROVAL-MODE override the corresponding customization.
+LABEL names the session and its buffers when no other session has it."
   (when (and resume continue)
     (signal 'omacs-error '("Choose either resume or continue, not both")))
   (let* ((root (file-name-as-directory (expand-file-name root)))
          (session (omacs-session--make
-                   :root root :cwd root :file resume :label (omacs-session--allocate-label root)
+                   :root root :cwd root :file resume
+                   :label (omacs-session--allocate-label root label)
                    :approval-mode approval-mode
                    :data (make-hash-table :test #'equal)
                    :tickets (make-hash-table :test #'equal)

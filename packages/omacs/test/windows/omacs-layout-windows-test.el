@@ -601,5 +601,51 @@ The frame has the four fields of the recorded ones in host-ui-forms.jsonl."
         (should (equal wrapped (buffer-string)))
         (should (< (point) end))))))
 
+(ert-deftest omacs-window-reopened-conversation-leaves-a-file-window-the-cursor ()
+  ;; Layout, whether the selected window visits a file, whether the pair is
+  ;; shown, and the window that has the cursor afterwards.
+  (dolist (sample '((left nil shown composer) (left t shown origin)
+                    (here nil shown composer) (here t hidden origin)))
+    (pcase-let ((`(,layout ,visiting ,visibility ,cursor) sample))
+      (save-window-excursion
+        (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+          (let* ((display-buffer-alist nil)
+                 (display-buffer-overriding-action nil)
+                 (window-sides-slots '(nil nil nil nil))
+                 (root omacs-test-project-directory)
+                 (saved (expand-file-name "../saved.jsonl" root))
+                 (omacs-session--registry nil)
+                 (omacs-sessions--last-noted nil)
+                 (omacs-last-session-file (expand-file-name "../last-session" root))
+                 (omacs-reopen-last-session t)
+                 (omacs-layout layout)
+                 (start (if visiting
+                            (find-file-noselect (expand-file-name "notes.txt" root))
+                          (generate-new-buffer "omacs-layout-test start")))
+                 session)
+            (unwind-protect
+                (progn
+                  (write-region "" nil saved nil 'silent)
+                  (write-region (json-serialize (vector root saved (emacs-pid) "reopened"))
+                                nil omacs-last-session-file nil 'silent)
+                  (delete-other-windows)
+                  (switch-to-buffer start)
+                  (let ((origin (selected-window)))
+                    (setq session (omacs-sessions-reopen-last))
+                    (should session)
+                    (pcase-let ((`(,transcript . ,composer) (omacs-conversation-windows session)))
+                      (if (eq visibility 'shown)
+                          (should (and transcript composer))
+                        (should-not (or transcript composer)))
+                      (should (eq (selected-window)
+                                  (if (eq cursor 'composer) composer origin))))))
+              (when session
+                (omacs-test--cleanup-session session)
+                (dolist (buffer (list (omacs-session-transcript-buffer session)
+                                      (omacs-session-composer-buffer session)))
+                  (when (buffer-live-p buffer)
+                    (kill-buffer buffer))))
+              (kill-buffer start))))))))
+
 (provide 'omacs-layout-windows-test)
 ;;; omacs-layout-windows-test.el ends here

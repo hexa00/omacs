@@ -131,6 +131,23 @@ The function receives the session, event symbol, and event data."
 (defcustom omacs-history-file (locate-user-emacs-file "omacs-history")
   "File holding prompt history."
   :type 'file)
+(defcustom omacs-reopen-last-session nil
+  "Whether to re-open the conversation shown last when Emacs starts.
+When non-nil, omacs writes down which conversation was shown last, in
+`omacs-last-session-file'.  When Emacs starts, it runs omp on that
+conversation again and shows it, with the model and the thinking level
+saved in the session.  For this omacs has to be loaded while Emacs
+starts: require it in the init file.  The Doom module does so when
+there is a conversation to re-open.
+
+A conversation stopped with `omacs-kill-session' is not re-opened.
+Neither is one that another Emacs still has open, or whose lease
+another omp holds.  omp takes that lease at its first write, so an
+omp outside Emacs that has only opened the conversation is not seen."
+  :type 'boolean)
+(defcustom omacs-last-session-file (locate-user-emacs-file "omacs-last-session")
+  "File naming the conversation shown last, for `omacs-reopen-last-session'."
+  :type 'file)
 
 (defun omacs--project-root (buffer)
   "Find the project containing BUFFER, falling back to its directory."

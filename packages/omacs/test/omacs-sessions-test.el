@@ -623,6 +623,415 @@
                   (when (buffer-live-p composer) (kill-buffer composer))
                   (when (buffer-live-p transcript) (kill-buffer transcript)))))))))))
 
+(defun omacs-sessions-test--dispose (&rest sessions)
+  "Stop SESSIONS and kill their two views."
+  (dolist (session (delq nil sessions))
+    (omacs-test--cleanup-session session)
+    (dolist (buffer (list (omacs-session-composer-buffer session)
+                          (omacs-session-transcript-buffer session)))
+      (when (buffer-live-p buffer)
+        (kill-buffer buffer)))))
+
+(defun omacs-sessions-test--launches ()
+  "Return the argument lists of the omp processes started so far, oldest first."
+  (seq-keep (lambda (frame)
+              (when-let* ((argv (omacs-get frame "argv")))
+                (append argv nil)))
+            (omacs-test-received)))
+
+(cl-defmacro omacs-sessions-test--with-last-session ((root file) &body body)
+  "Run BODY as an Emacs without conversations that re-opens the last one.
+Bind ROOT to the test project and FILE to an existing session file in it."
+  (declare (indent 1))
+  `(let* ((,root omacs-test-project-directory)
+          (,file (expand-file-name "../saved.jsonl" ,root))
+          (omacs-session--registry nil)
+          (omacs-sessions--last-noted nil)
+          (omacs-sessions--reopen-scheduled nil)
+          (omacs-last-session-file (expand-file-name "../last-session" ,root))
+          (omacs-reopen-last-session t)
+          (omacs-layout 'left))
+     (write-region "" nil ,file nil 'silent)
+     (save-window-excursion
+       ,@body)))
+
+(defun omacs-sessions-test--note (root file &optional pid label)
+  "Write ROOT and FILE down as the last conversation of the Emacs process PID.
+Without PID, it is this Emacs.  LABEL names its session; it has a default."
+  (write-region (json-serialize (vector root file (or pid (emacs-pid)) (or label "noted")))
+                nil omacs-last-session-file nil 'silent))
+
+(defun omacs-sessions-test--noted ()
+  "Return the root and the session file written down as the last conversation."
+  (take 2 (omacs-sessions--last-record)))
+
+(defun omacs-sessions-test--ended-process ()
+  "Return the number of a process that has run and is gone."
+  (let* ((process (start-process "omacs-test-gone" nil "true"))
+         (pid (process-id process)))
+    (should (omacs-test-wait-until (lambda () (not (process-live-p process)))))
+    (should (omacs-test-wait-until (lambda () (not (process-attributes pid)))))
+    pid))
+
+(defun omacs-sessions-test--other-emacs ()
+  "Start another Emacs that stays for a while, and return its process."
+  (let ((process (start-process "omacs-test-other-emacs" nil
+                                (expand-file-name invocation-name invocation-directory)
+                                "-Q" "--batch" "--eval" "(sleep-for 60)")))
+    ;; The system names the process after its program once it has started it.
+    (should (omacs-test-wait-until
+             (lambda () (omacs-sessions--other-emacs-p (process-id process)))))
+    process))
+
+(ert-deftest omacs-sessions-reopens-the-conversation-shown-last ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((omacs-default-model "example/model-for-new-sessions")
+            first second reused)
+        (unwind-protect
+            (progn
+              ;; One Emacs shows a conversation and goes away.
+              (setq first (omacs-session-start root :resume file))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p first))))
+              (should (equal (omacs-sessions--last-record)
+                             (list root file (emacs-pid) (omacs-session-label first))))
+              (omacs-test--cleanup-session first)
+              ;; The next Emacs knows no conversation and has written nothing.
+              ;; The system gave the number of the first to another program.
+              (setq omacs-session--registry nil
+                    omacs-sessions--last-noted nil
+                    reused (start-process "omacs-test-reused" nil "sleep" "60"))
+              ;; It was the second conversation of its project there.
+              (omacs-sessions-test--note root file (process-id reused) "kept<2>")
+              ;; The next one has no conversation yet: the same one comes back.
+              (setq second (omacs-sessions-reopen-last))
+              (should second)
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p second))))
+              (should (equal (omacs-session-root second) root))
+              (should (equal (omacs-session-file second) file))
+              (should (get-buffer-window (omacs-session-transcript-buffer second)))
+              ;; Under its name, by which saved windows know its buffers.
+              (should (equal (omacs-session-label second) "kept<2>"))
+              ;; As after a restart, the session file decides the model.
+              (pcase-let ((`(,started ,reopened) (omacs-sessions-test--launches)))
+                (should (member "--model" started))
+                (should (equal (cadr (member "--resume" reopened)) file))
+                (should-not (member "--model" reopened)))
+              ;; The conversation is now written down as open in this Emacs.
+              (should (= (nth 2 (omacs-sessions--last-record)) (emacs-pid)))
+              ;; Nothing is re-opened next to a conversation that exists.
+              (should-not (omacs-sessions-reopen-last))
+              (should (= 2 (length (omacs-sessions-test--launches)))))
+          (when reused (delete-process reused))
+          (omacs-sessions-test--dispose first second))))))
+
+(ert-deftest omacs-sessions-reopens-nothing-without-a-usable-last-conversation ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((other-emacs (omacs-sessions-test--other-emacs)))
+        (unwind-protect
+            (progn
+              ;; Nothing is written down.
+              (should-not (omacs-sessions-reopen-last))
+              ;; Another Emacs shows the conversation.  omp gives no lease
+              ;; for that before the first write.
+              (omacs-sessions-test--note root file (process-id other-emacs))
+              (cl-letf (((symbol-function 'omacs-sessions-leases)
+                         (lambda (_files) (ert-fail "The lease was asked for"))))
+                (should-not (omacs-sessions-reopen-last))
+                ;; Nor does a saved session that names the conversation
+                ;; start it, as a second Emacs beside the first loads one.
+                (should-not (omacs-sessions-reopen root file :label "kept")))
+              ;; Another omp has the session open.
+              (omacs-sessions-test--note root file)
+              (cl-letf (((symbol-function 'omacs-sessions-leases)
+                         (lambda (files)
+                           (let ((leases (make-hash-table :test #'equal)))
+                             (puthash (car files) 'held leases)
+                             leases))))
+                (should-not (omacs-sessions-reopen-last)))
+              ;; The project is gone.
+              (omacs-sessions-test--note (expand-file-name "../gone/" root) file)
+              (should-not (omacs-sessions-reopen-last))
+              ;; A remote name is refused without a connection attempt.
+              (omacs-sessions-test--note root "/ssh:example.invalid:/tmp/saved.jsonl")
+              (should-not (omacs-sessions-reopen-last))
+              (omacs-sessions-test--note "/ssh:example.invalid:/tmp/project/" file)
+              (should-not (omacs-sessions-reopen-last))
+              ;; The state file is damaged.
+              (write-region "[\"half" nil omacs-last-session-file nil 'silent)
+              (should-not (omacs-sessions-reopen-last))
+              ;; In none of these cases was omp started.
+              (should-not (omacs-sessions-test--launches))
+              (should-not (omacs-sessions t)))
+          (delete-process other-emacs))))))
+
+(ert-deftest omacs-sessions-reopens-a-conversation-that-said-nothing-as-a-new-one ()
+  ;; omp names a session file when a conversation starts and writes it
+  ;; with the first message.  Emacs was left before that.
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((omacs-default-model "example/model-for-new-sessions")
+            (unwritten (concat file ".unwritten"))
+            session other)
+        (unwind-protect
+            (progn
+              (omacs-sessions-test--note root unwritten)
+              (setq session (omacs-sessions-reopen-last))
+              (should session)
+              (should (equal (omacs-session-root session) root))
+              (should (get-buffer-window (omacs-session-transcript-buffer session)))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              ;; There is nothing to resume: a new session, with the
+              ;; defaults for new sessions.
+              (pcase-let ((`(,launched) (omacs-sessions-test--launches)))
+                (should-not (member "--resume" launched))
+                (should (member "example/model-for-new-sessions" launched)))
+              ;; Asked again, it is that session, whatever file was named.
+              ;; Other tests leave buffers that hold labels, so take its own.
+              (let* ((label (omacs-session-label session))
+                     (other-label (concat label " other")))
+                (should (eq (omacs-sessions-reopen root unwritten :label label) session))
+                (should (eq (omacs-sessions-reopen root nil :label label) session))
+                (should (equal (omacs-sessions t) (list session)))
+                ;; Another label is another conversation of the project.
+                (setq other (omacs-sessions-reopen root unwritten :label other-label))
+                (should-not (eq other session))
+                (should (equal (omacs-session-label other) other-label))))
+          (omacs-sessions-test--dispose session other))))))
+
+(ert-deftest omacs-sessions-reopen-uses-a-session-of-the-same-file-again ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((continued (concat file ".continued"))
+            (other-emacs (omacs-sessions-test--other-emacs))
+            session)
+        (unwind-protect
+            (progn
+              ;; Another Emacs shows another conversation: that holds nothing back.
+              (omacs-sessions-test--note root (concat file ".other") (process-id other-emacs))
+              (setq session (omacs-sessions-reopen root file :label "kept"))
+              (should (equal (omacs-session-label session) "kept"))
+              ;; The two buffers of a conversation ask one after the other.
+              (should (eq (omacs-sessions-reopen root file :label "kept") session))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              (should (equal (cadr (member "--resume" (car (omacs-sessions-test--launches))))
+                             file))
+              ;; A conversation that runs here is used, whatever is written down.
+              (omacs-sessions-test--note root file (process-id other-emacs))
+              (should (eq (omacs-sessions-reopen root file) session))
+              ;; omp may move a resumed conversation to a file beside it.
+              (write-region "" nil continued nil 'silent)
+              (setf (omacs-session-file session) continued)
+              (should (eq (omacs-sessions-reopen root file) session))
+              ;; A name that is not of this machine starts nothing.
+              (should-not (omacs-sessions-reopen "/ssh:example.invalid:/tmp/p/" nil))
+              (should-not (omacs-sessions-reopen root "relative.jsonl"))
+              (should (equal (omacs-sessions t) (list session)))
+              (should (= 1 (length (omacs-sessions-test--launches)))))
+          (delete-process other-emacs)
+          (omacs-sessions-test--dispose session))))))
+
+(ert-deftest omacs-sessions-reopen-asked-twice-at-once-starts-one-session ()
+  ;; A saved Doom session and the record of the last conversation both name
+  ;; a conversation.  Emacs waits for omp's answer about the lease, and the
+  ;; timer of the other one runs during that wait.
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((ask-omp (symbol-function 'omacs-sessions-leases))
+            waited other session)
+        (unwind-protect
+            (cl-letf (((symbol-function 'omacs-sessions-leases)
+                       (lambda (files)
+                         (unless waited
+                           (setq waited t
+                                 other (omacs-sessions-reopen root file :label "kept")))
+                         (funcall ask-omp files))))
+              (setq session (omacs-sessions-reopen root file :label "kept"))
+              (should other)
+              (should (eq session other))
+              (should (equal (omacs-sessions t) (list session)))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              (should (= 1 (length (omacs-sessions-test--launches)))))
+          (apply #'omacs-sessions-test--dispose (omacs-sessions t)))))))
+
+(ert-deftest omacs-sessions-reopen-revives-a-stopped-conversation-in-its-buffers ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let (session transcript)
+        (unwind-protect
+            (progn
+              (setq session (omacs-sessions-reopen root file :label "kept")
+                    transcript (omacs-transcript-buffer session t))
+              (omacs-composer-buffer session t)
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              (omacs-composer-set-text session "An unsent draft")
+              ;; The user stops it: the session is forgotten, its buffers stay
+              ;; and keep their names.
+              (omacs-kill-session session)
+              (should (omacs-test-wait-until (lambda () (not (omacs-sessions t)))))
+              (should (buffer-live-p transcript))
+              ;; Re-opened, it is that conversation again, running, in the
+              ;; buffers that saved windows know.  No second one is started.
+              (should (eq (omacs-sessions-reopen root file :label "kept") session))
+              (should (omacs-session-live-p session))
+              (should (equal (omacs-sessions t) (list session)))
+              (should (eq (omacs-transcript-buffer session) transcript))
+              (should (equal (omacs-composer-text session) "An unsent draft"))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              (pcase-let ((`(,_first ,again) (omacs-sessions-test--launches)))
+                (should (equal (cadr (member "--resume" again)) file)))
+              (should (= 2 (length (omacs-sessions-test--launches)))))
+          (omacs-sessions-test--dispose session))))))
+
+(ert-deftest omacs-sessions-reopen-leaves-a-stopped-conversation-that-another-omp-holds ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let (session asked)
+        (unwind-protect
+            (progn
+              (setq session (omacs-sessions-reopen root file :label "kept"))
+              (omacs-transcript-buffer session t)
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
+              ;; While it runs here, its omp may hold the lease itself:
+              ;; nobody is asked.
+              (cl-letf (((symbol-function 'omacs-sessions-leases)
+                         (lambda (_files) (ert-fail "The lease was asked for"))))
+                (should (eq (omacs-sessions-reopen root file) session)))
+              (omacs-kill-session session)
+              (should (omacs-test-wait-until (lambda () (not (omacs-sessions t)))))
+              ;; Another omp took the conversation up meanwhile.  No second
+              ;; omp is run on its session file.
+              (cl-letf (((symbol-function 'omacs-sessions-leases)
+                         (lambda (files)
+                           (let ((leases (make-hash-table :test #'equal)))
+                             (setq asked files)
+                             (puthash (car files) 'held leases)
+                             leases))))
+                (should-not (omacs-sessions-reopen root file :label "kept")))
+              (should (equal asked (list file)))
+              (should-not (omacs-session-live-p session))
+              (should-not (omacs-sessions t))
+              (should (= 1 (length (omacs-sessions-test--launches)))))
+          (omacs-sessions-test--dispose session))))))
+
+(ert-deftest omacs-sessions-notes-the-conversation-shown-last ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((other (expand-file-name "../other.jsonl" root))
+            (omacs-reopen-last-session nil)
+            first second)
+        (write-region "" nil other nil 'silent)
+        (unwind-protect
+            (progn
+              ;; Not asked to, omacs writes nothing down.
+              (setq first (omacs-session-start root :resume file))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p first))))
+              (should-not (file-exists-p omacs-last-session-file))
+              ;; Asked to, it notes the conversation shown most recently.
+              (setq omacs-reopen-last-session t)
+              (setq second (omacs-session-start root :resume other))
+              (should (omacs-test-wait-until (lambda () (omacs-test-ready-p second))))
+              (should (equal (omacs-sessions-test--noted) (list root other)))
+              (omacs-session-set-current first)
+              (should (equal (omacs-sessions-test--noted) (list root file)))
+              ;; A conversation the user stops is not one to re-open.
+              (omacs-kill-session first)
+              (should (omacs-test-wait-until
+                       (lambda () (not (memq first (omacs-sessions t))))))
+              (should (equal (omacs-sessions-test--noted) (list root other)))
+              (omacs-kill-session second)
+              (should (omacs-test-wait-until (lambda () (not (omacs-sessions t)))))
+              (should-not (file-exists-p omacs-last-session-file)))
+          (omacs-sessions-test--dispose first second))))))
+
+(ert-deftest omacs-sessions-reopens-after-startup-once-and-only-when-asked ()
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let (idle session)
+        (omacs-sessions-test--note root file (omacs-sessions-test--ended-process))
+        (unwind-protect
+            (cl-letf (((symbol-function 'run-with-idle-timer)
+                       (lambda (_seconds _repeat function &rest _)
+                         (push function idle))))
+              (cl-flet ((start-emacs ()
+                          ;; The test runs in a batch Emacs, where nothing is re-opened.
+                          (let ((noninteractive nil))
+                            (omacs-sessions-reopen-last-after-startup))))
+                (omacs-sessions-reopen-last-after-startup)
+                (should-not idle)
+                ;; Not asked to, the startup of Emacs re-opens nothing.
+                (let ((omacs-reopen-last-session nil))
+                  (start-emacs))
+                (should-not idle)
+                ;; Asked to, it waits for an idle Emacs, and it does so once.
+                (start-emacs)
+                (start-emacs)
+                (should (= 1 (length idle))))
+              (should-not (omacs-sessions t))
+              ;; An omp that cannot be run is reported, not signaled.
+              (let ((omacs-omp-program (expand-file-name "../no-such-omp" root)))
+                (should (string-search "could not re-open" (funcall (car idle)))))
+              (should-not (omacs-sessions t))
+              (setq session (funcall (car idle)))
+              (should (equal (omacs-session-file session) file)))
+          (omacs-sessions-test--dispose session))))))
+
+(defun omacs-sessions-test--pending-reopens ()
+  "Return the idle timers that would re-open the last conversation."
+  (seq-filter (lambda (timer)
+                (memq (timer--function timer)
+                      '(omacs-sessions--reopen-last-for-client
+                        omacs-sessions--reopen-last-reporting)))
+              timer-idle-list))
+
+(ert-deftest omacs-sessions-reopens-nothing-in-an-emacs-asked-for-a-file ()
+  (require 'server)
+  (omacs-test-with-replay ("prompt-lifecycle-continue.jsonl")
+    (omacs-sessions-test--with-last-session (root file)
+      (let ((asked (find-file-noselect (expand-file-name "asked.txt" root)))
+            (listing (dired-noselect root))
+            (server-after-make-frame-hook nil)
+            (server-switch-hook nil)
+            (omacs-sessions--client-timer nil))
+        (omacs-sessions-test--note root file (omacs-sessions-test--ended-process))
+        (unwind-protect
+            (cl-flet ((start-emacs (daemon)
+                        (let ((noninteractive nil)
+                              (omacs-sessions--reopen-scheduled nil))
+                          (cl-letf (((symbol-function 'daemonp) (lambda () daemon)))
+                            (omacs-sessions-reopen-last-after-startup)))))
+              ;; The command line named a file or a directory: Emacs shows
+              ;; that only.
+              (switch-to-buffer asked)
+              (start-emacs nil)
+              (switch-to-buffer listing)
+              (start-emacs nil)
+              (should-not (omacs-sessions-test--pending-reopens))
+              ;; Asked for nothing, it re-opens the conversation.
+              (switch-to-buffer (get-buffer-create "*scratch*"))
+              (start-emacs nil)
+              (should (= 1 (length (omacs-sessions-test--pending-reopens))))
+              (mapc #'cancel-timer (omacs-sessions-test--pending-reopens))
+              ;; A daemon waits for a client.  The server shows the files of
+              ;; a client after the hook for its frame, and says that it did.
+              (start-emacs t)
+              (should-not (omacs-sessions-test--pending-reopens))
+              (run-hooks 'server-after-make-frame-hook)
+              (run-hooks 'server-switch-hook)
+              (should-not (omacs-sessions-test--pending-reopens))
+              ;; The first client that asks for no file gets the conversation.
+              (run-hooks 'server-after-make-frame-hook)
+              (should (= 1 (length (omacs-sessions-test--pending-reopens))))
+              ;; It is re-opened once: later clients get nothing.
+              (cl-letf (((symbol-function 'omacs-sessions--reopen-last-reporting) #'ignore))
+                (timer-event-handler (car (omacs-sessions-test--pending-reopens))))
+              (run-hooks 'server-after-make-frame-hook)
+              (should-not (omacs-sessions-test--pending-reopens)))
+          (mapc #'cancel-timer (omacs-sessions-test--pending-reopens))
+          (kill-buffer asked)
+          (kill-buffer listing))))))
+
 (defun omacs-sessions-test--refuse-first-switch (file)
   ;; Derive one rejected switch and give its picker the recorded role rows.
   (let* ((source (getenv "OMACS_FAKE_FIXTURE"))
