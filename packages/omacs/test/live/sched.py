@@ -30,6 +30,7 @@ BASE = Path('/tmp/omacs-live/Sched')
 RUNTIME = Path(f'/run/user/{os.getuid()}')
 USER_SOCKET = RUNTIME / 'emacs/server'
 MODEL = 'openai-codex/gpt-6.2-sol:low'
+MODEL_SELECTOR, MODEL_LEVEL = MODEL.rsplit(':', 1)
 BAD_MODEL = 'openai-codex/omacs-accept-no-such-model:low'
 TITLE_PREFIX = 'omacs-accept '
 CRON = 'cron */2 * * * *'
@@ -452,11 +453,21 @@ class Acceptance:
         frame.listing()
         frame.keys('c')
         frame.answer('Task title:', title)
-        frame.answer('Model', model)
+        if model == MODEL:
+            # The selector alone, so that the editor asks for the level.
+            frame.answer('Model', MODEL_SELECTOR)
+            question = frame.mini('Thinking level')
+            self.note('thinking level question', prompt=question['prompt'], candidates=question['candidates'])
+            expect({'default', MODEL_LEVEL} <= set(question['candidates'] or ()),
+                   f'The thinking level question does not offer default and {MODEL_LEVEL}')
+            frame.answer('Thinking level', MODEL_LEVEL)
+        else:
+            frame.answer('Model', model)
         state = frame.wait(lambda s: s['edit'] and task_title(s['text']) == title,
                            f'Create did not open the template for {title}')
         expect(field(state['text'], 'ENABLED') == 'no' and field(state['text'], 'APPROVAL') == 'yolo',
                'New task did not default to ENABLED no and APPROVAL yolo')
+        expect(field(state['text'], 'MODEL') == model, f'The template does not have MODEL {model}')
         task = Task(Path(state['file']), field(state['text'], 'ID'), title, work)
         expect(task.file.parent == self.store and str(uuid.UUID(task.id)) == task.id,
                f'Unexpected definition path or id: {task}')
@@ -584,6 +595,12 @@ class Acceptance:
         self.frame.row(task, '^new$')
         self.frame.action(task, 'e')
         self.frame.wait(lambda s: s['edit'] and s['file'] == str(task.file), 'e did not reopen the definition')
+        self.frame.keys('C-c C-t')
+        question = self.frame.mini('Thinking level')
+        self.note('thinking level change', prompt=question['prompt'], candidates=question['candidates'])
+        self.frame.answer('Thinking level', 'medium')
+        self.frame.wait(lambda s: field(s['text'], 'MODEL') == f'{MODEL_SELECTOR}:medium',
+                        'C-c C-t did not put the chosen level on the MODEL line')
         self.frame.at('^:MODEL:')
         self.frame.keys('C-k C-k')
         self.frame.wait(lambda s: ':MODEL:' not in s['text'], 'MODEL remains in the editor')

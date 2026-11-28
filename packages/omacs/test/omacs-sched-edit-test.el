@@ -40,10 +40,10 @@
 (defun omacs-sched-edit-test--catalog ()
   "Return a populated catalog using the two recorded CLI responses."
   (let ((catalog (make-omacs-sched-edit--catalog
-                  :models (cons t (omacs-sched-edit--model-entries
-                                   (omacs-sched-edit-test--fixture "sched-models.json")))
-                  :roles (cons t (omacs-sched-edit--role-entries
-                                  (omacs-sched-edit-test--fixture "sched-roles.json"))))))
+                  :models (omacs-sched-edit--parse-models
+                           (omacs-sched-edit-test--fixture "sched-models.json"))
+                  :roles (omacs-sched-edit--parse-roles
+                          (omacs-sched-edit-test--fixture "sched-roles.json")))))
     (omacs-sched-edit--fill-catalog catalog)
     catalog))
 
@@ -122,6 +122,8 @@
   (setenv "SCHED_MODELS" (expand-file-name "sched-models.json" omacs-sched-edit-test--fixtures))
   (setenv "SCHED_ROLES" (expand-file-name "sched-roles.json" omacs-sched-edit-test--fixtures))
   (setenv "SCHED_MODEL_GATE" nil)
+  (setenv "SCHED_MODEL_DELAY" nil)
+  (setenv "SCHED_ROLE_DELAY" nil)
   (setenv "SCHED_ROLE_EXIT" "0")
   (with-temp-file program
     (insert "#!/bin/sh\ncase \"$*\" in\n"
@@ -131,8 +133,11 @@
             "      waited=$((waited + 1)); [ \"$waited\" -lt 500 ] || exit 1\n"
             "      sleep 0.01\n"
             "    done\n"
+            "    [ -z \"$SCHED_MODEL_DELAY\" ] || sleep \"$SCHED_MODEL_DELAY\"\n"
             "    cat \"$SCHED_MODELS\";;\n"
-            "  'config get modelRoles --json') cat \"$SCHED_ROLES\"; exit \"$SCHED_ROLE_EXIT\";;\n"
+            "  'config get modelRoles --json')\n"
+            "    [ -z \"$SCHED_ROLE_DELAY\" ] || sleep \"$SCHED_ROLE_DELAY\"\n"
+            "    cat \"$SCHED_ROLES\"; exit \"$SCHED_ROLE_EXIT\";;\n"
             "  *) exit 1;;\nesac\n"))
   (set-file-modes program #o700))
 
@@ -205,8 +210,10 @@
           (omacs-sched-directory (expand-file-name "store/" root))
           (omacs-sched-state-directory (expand-file-name "state/" root))
           (omacs-sched-host "test")
+          (omacs-sched-default-thinking nil)
           (omacs-sched-default-model "provider/model")
           (omacs-sched-edit--catalog (make-omacs-sched-edit--catalog))
+          (omacs-sched-edit--thinking-history nil)
           (omacs-sched-edit--model-history nil)
           (omacs-sched-clock-function (lambda () omacs-sched-edit-test--now))
           (enable-local-variables nil)
@@ -271,6 +278,259 @@
 (defun omacs-sched-edit-test--key (key)
   "Invoke the editing command bound to KEY in the current buffer."
   (call-interactively (key-binding (kbd key))))
+
+(defun omacs-sched-edit-test--type (keys &rest prompts)
+  "Type KEYS and require exactly the minibuffer PROMPTS in that order."
+  (let ((noninteractive nil)
+        (minibuffer-setup-hook
+         (cons (lambda ()
+                 (should (equal (minibuffer-prompt) (pop prompts)))
+                 (should (equal (minibuffer-contents-no-properties) "")))
+               minibuffer-setup-hook)))
+    (execute-kbd-macro keys)
+    (should-not prompts)))
+
+(defun omacs-sched-edit-test--create (title model &optional thinking-keys loading)
+  "Type c, TITLE and MODEL, then THINKING-KEYS, expecting LOADING if non-nil."
+  (let ((list-buffer (generate-new-buffer " *omacs-sched-edit-test list*")))
+    (unwind-protect
+        (progn
+          (switch-to-buffer list-buffer)
+          ;; Unlike `omacs-sched', the mode alone does not install file watches.
+          (omacs-sched-mode)
+          (apply #'omacs-sched-edit-test--type
+                 (vconcat "c" title "\r" model "\r" thinking-keys)
+                 "Task title: " (if loading "Model (loading the list…): " "Model: ")
+                 (when thinking-keys (list "Thinking level: ")))
+          (should omacs-sched-edit-mode))
+      (kill-buffer list-buffer))))
+
+(defmacro omacs-sched-edit-test--with-delayed-catalog (delay &rest body)
+  "Run BODY with a catalog stub pausing for DELAY seconds after GATE opens."
+  (declare (indent 1))
+  `(omacs-sched-edit-test--with-store
+     (let ((omacs-sched-edit--catalog nil)
+           (omacs-sched-omp-program (expand-file-name "omp" root))
+           (process-environment (copy-sequence process-environment))
+           (gate (expand-file-name "respond" root)))
+       (omacs-sched-edit-test--install-catalog-stub omacs-sched-omp-program)
+       (setenv "SCHED_MODEL_GATE" gate)
+       (setenv "SCHED_MODEL_DELAY" ,delay)
+       (unwind-protect
+           (progn ,@body)
+         (unless (file-exists-p gate)
+           (write-region "" nil gate nil 'silent))
+         (omacs-sched-edit-test--await-catalog)))))
+
+(defmacro omacs-sched-edit-test--echo-log (&rest body)
+  "Run BODY and return the messages it logged."
+  (declare (indent 0))
+  `(let ((message-log-max t)
+         (text-quoting-style 'straight)
+         (start (with-current-buffer (messages-buffer) (point-max))))
+     ,@body
+     (with-current-buffer (messages-buffer)
+       (buffer-substring-no-properties start (point-max)))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-waits-for-models ()
+  (omacs-sched-edit-test--with-delayed-catalog "0.3"
+    (let ((model "openai-codex/gpt-6.2-sol"))
+      (let ((messages
+             (omacs-sched-edit-test--echo-log
+               (let ((minibuffer-setup-hook
+                      (cons (lambda ()
+                              (when (equal (minibuffer-prompt) "Model (loading the list…): ")
+                                (write-region "" nil gate nil 'silent)))
+                            minibuffer-setup-hook)))
+                 (omacs-sched-edit-test--create "Fast task" model "high\r" t)))))
+        (should (string-search "Waiting for omp's model list…" messages))
+        (should (equal (omacs-sched-edit--property "MODEL") (concat model ":high"))))
+      (let ((messages
+             (omacs-sched-edit-test--echo-log
+               (omacs-sched-edit-test--create "Catalog ready" model "low\r"))))
+        (should-not (string-search "Waiting for omp's model list…" messages))
+        (should (equal (omacs-sched-edit--property "MODEL") (concat model ":low")))))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-continues-after-catalog-timeout ()
+  (omacs-sched-edit-test--with-delayed-catalog nil
+    (let* ((omacs-sched-catalog-wait 0.2)
+           (model "openai-codex/gpt-6.2-sol")
+           (start (float-time))
+           (messages
+            (omacs-sched-edit-test--echo-log
+              (omacs-sched-edit-test--create "Catalog unavailable" model nil t))))
+      (should (< (- (float-time) start) 2))
+      (should (string-search "Waiting for omp's model list…" messages))
+      (should (string-search "omp's model list is not available; no thinking level was asked"
+                             messages))
+      (should (equal (omacs-sched-edit--property "MODEL") model)))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-does-not-wait-for-roles ()
+  (omacs-sched-edit-test--with-delayed-catalog nil
+    (setenv "SCHED_ROLE_DELAY" "2")
+    (write-region "" nil gate nil 'silent)
+    (let* ((omacs-sched-catalog-wait 1)
+           (model "openai-codex/gpt-6.2-sol")
+           (start (float-time))
+           (messages
+            (omacs-sched-edit-test--echo-log
+              (omacs-sched-edit-test--create "Roles still loading" model "high\r" t))))
+      (should (< (- (float-time) start) omacs-sched-catalog-wait))
+      (should-not (string-search "omp's model list is not available; no thinking level was asked"
+                                 messages))
+      (should (equal (omacs-sched-edit--property "MODEL") (concat model ":high"))))))
+
+(ert-deftest omacs-sched-edit-test-set-thinking-waits-for-models ()
+  (omacs-sched-edit-test--with-delayed-catalog "0.3"
+    (let ((model "openai-codex/gpt-6.2-sol")
+          (file (expand-file-name "thinking.org" omacs-sched-directory)))
+      (make-directory omacs-sched-directory)
+      (omacs-sched-edit--visit file)
+      (insert ":PROPERTIES:\n:MODEL: " model ":low\n:END:\n* Prompt\n")
+      (write-region "" nil gate nil 'silent)
+      (let ((messages
+             (omacs-sched-edit-test--echo-log
+               (omacs-sched-edit-test--type (vconcat (kbd "C-c C-t") "high\r") "Thinking level: "))))
+        (should (string-search "Waiting for omp's model list…" messages))
+        (should (equal (omacs-sched-edit--property "MODEL") (concat model ":high")))))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-asks-and-remembers ()
+  (omacs-sched-edit-test--with-store
+    (let ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+          (omacs-sched-default-model nil)
+          (model "openai-codex/gpt-6.2-sol"))
+      (omacs-sched-edit-test--create
+       "Explicit level" model (vconcat "unsupported\r" (kbd "C-a C-k") "high\r"))
+      (should (equal (omacs-sched-edit--property "MODEL") (concat model ":high")))
+      (omacs-sched-edit-test--create "Use previous model and level" "" "\r")
+      (should (equal (omacs-sched-edit--property "MODEL") (concat model ":high")))
+      (omacs-sched-edit-test--create "Omp chooses" model "default\r")
+      (should (equal (omacs-sched-edit--property "MODEL") model)))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-offered-answer ()
+  (omacs-sched-edit-test--with-store
+    (let ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+          (model "openai-codex/gpt-6.2-sol"))
+      (dolist (case '((nil nil "")
+                      ("medium" ("high") ":medium")
+                      ("minimal" ("minimal" "xhigh") ":xhigh")
+                      ("minimal" ("minimal") "")
+                      (nil ("high") ":high")))
+        (pcase-let* ((`(,omacs-sched-default-thinking ,omacs-sched-edit--thinking-history ,suffix)
+                       case))
+          (omacs-sched-edit-test--create "Use offered level" model "\r")
+          (should (equal (omacs-sched-edit--property "MODEL") (concat model suffix))))))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-not-asked ()
+  (omacs-sched-edit-test--with-store
+    (let ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog)))
+      (dolist (model '("openai-codex/gpt-6.2-sol:high" "@smol" "other/model"
+                       "neuralwatt/qwen3.6-35b-fast" "synthetic/infinite:small:vision:high"))
+        (omacs-sched-edit-test--create "Keep model as typed" model)
+        (should (equal (omacs-sched-edit--property "MODEL") model))))))
+
+(ert-deftest omacs-sched-edit-test-new-thinking-literal-colons ()
+  (omacs-sched-edit-test--with-store
+    (let ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+          (model "synthetic/infinite:small:vision"))
+      (omacs-sched-edit-test--create "Model selector has colons" model "xhigh\r")
+      (should (equal (omacs-sched-edit--property "MODEL") (concat model ":xhigh"))))))
+
+(ert-deftest omacs-sched-edit-test-set-thinking-model ()
+  (omacs-sched-edit-test--with-store
+    (let* ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+           (omacs-sched-default-thinking "max")
+           (omacs-sched-edit--thinking-history '("medium"))
+           (model "openai-codex/gpt-6.2-sol")
+           (before (concat ":PROPERTIES:\n:model:\t" model ":low  \t\n"
+                           ":END:\n* Prompt\n:MODEL_SMOL: some/other-model\n"))
+           (file (expand-file-name "thinking.org" omacs-sched-directory))
+           echo)
+      (make-directory omacs-sched-directory)
+      (omacs-sched-edit--visit file)
+      (insert before)
+      (goto-char (point-min))
+      (search-forward ":model:")
+      (let ((minibuffer-setup-hook
+             (cons (lambda ()
+                     (let* ((table minibuffer-completion-table)
+                            (metadata (completion-metadata "" table nil))
+                            (annotation (completion-metadata-get metadata 'annotation-function))
+                            (candidates (all-completions "" table)))
+                       (should (eq (completion-metadata-get metadata 'category) 'omacs-thinking))
+                       (dolist (sorter '(display-sort-function cycle-sort-function))
+                         (should (equal (funcall (completion-metadata-get metadata sorter)
+                                                 (copy-sequence candidates))
+                                        '("default" "low" "medium" "high" "xhigh" "max"))))
+                       (should (equal (funcall annotation "default") "  omp's own setting"))
+                       (should (equal (funcall annotation "low") "  Current"))))
+                   minibuffer-setup-hook)))
+        (omacs-sched-edit-test--type (kbd "C-c C-t RET") "Thinking level: "))
+      (should (equal (buffer-string) before))
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args)
+                   (when format (setq echo (apply #'format format args))))))
+        (omacs-sched-edit-test--type (vconcat (kbd "C-c C-t") "high\r") "Thinking level: "))
+      (should (equal echo (concat "MODEL: " model ":high")))
+      (should (equal (buffer-string) (string-replace ":low  " ":high  " before)))
+      ;; A model-like line in the prompt is not part of the drawer.
+      (goto-char (point-max))
+      (forward-line -1)
+      (omacs-sched-edit-test--type (vconcat (kbd "C-c C-t") "default\r") "Thinking level: ")
+      (should (equal (buffer-string) (string-replace ":low  " "  " before)))
+      (should-not (file-exists-p file)))))
+
+(ert-deftest omacs-sched-edit-test-set-thinking-role-in-preset ()
+  (omacs-sched-edit-test--with-store
+    (let* ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+           (presets (expand-file-name "presets/" omacs-sched-directory))
+           (file (expand-file-name "night.org" presets))
+           (before (concat ":PROPERTIES:\n:MODEL: openai-codex/gpt-6.2-sol:high\n"
+                           ":MODEL_SMOL:  synthetic/infinite:small:vision:obsolete  \n"
+                           ":END:\n#+title: Night\n")))
+      (make-directory presets t)
+      (omacs-sched-edit--visit file)
+      (insert before)
+      (goto-char (point-min))
+      (search-forward ":MODEL_SMOL:")
+      (omacs-sched-edit-test--type (kbd "C-c C-t RET") "Thinking level: ")
+      (should (equal (buffer-string) (string-replace ":obsolete  " "  " before)))
+      (omacs-sched-edit-test--type (vconcat (kbd "C-c C-t") "low\r") "Thinking level: ")
+      (should (equal (buffer-string) (string-replace ":obsolete  " ":low  " before)))
+      (should-not (file-exists-p file)))))
+
+(ert-deftest omacs-sched-edit-test-set-thinking-refusals ()
+  (let ((catalog (omacs-sched-edit-test--catalog))
+        (omacs-sched-catalog-wait 0)
+        (text-quoting-style 'straight))
+    (dolist (case '(("" ready "MODEL: no such property in the first drawer")
+                    (":MODEL: @smol\n" ready
+                     "MODEL: thinking level belongs to the role's model")
+                    (":MODEL: openai-codex/gpt-6.2-sol\n" pending
+                     "MODEL: no model catalog; run M-x omacs-sched-refresh-models")
+                    (":MODEL: openai-codex/gpt-6.2-sol\n" empty
+                     "MODEL: no model catalog; run M-x omacs-sched-refresh-models")
+                    (":MODEL: other/model\n" ready
+                     "MODEL: model is not in the catalog: other/model")
+                    (":MODEL: neuralwatt/qwen3.6-35b-fast\n" ready
+                     "MODEL: model has no thinking levels: neuralwatt/qwen3.6-35b-fast")))
+      (pcase-let* ((`(,line ,status ,reason) case)
+                   (omacs-sched-edit--catalog
+                    (pcase status
+                      ('ready catalog)
+                      ('pending (make-omacs-sched-edit--catalog :pending 2))
+                      ('empty (make-omacs-sched-edit--catalog
+                               :models (omacs-sched-edit--parse-models "{\"models\":[]}")))))
+                   (before (concat ":PROPERTIES:\n" line ":END:\n* Prompt\n")))
+        (with-temp-buffer
+          (org-mode)
+          (omacs-sched-edit-mode 1)
+          (insert before)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (&rest _) (ert-fail "Unexpected thinking level question"))))
+            (let ((err (should-error (omacs-sched-edit-test--key "C-c C-t") :type 'user-error)))
+              (should (equal (cadr err) reason))))
+          (should (equal (buffer-string) before)))))))
 
 (ert-deftest omacs-sched-edit-test-new-task-saves-with-next-slots ()
   (omacs-sched-edit-test--with-store

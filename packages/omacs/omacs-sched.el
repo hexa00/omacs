@@ -702,33 +702,42 @@ Return non-nil when the definition was deleted."
 (defvar omacs-sched-edit--catalog nil
   "Latest model catalog, including in-flight or failed queries.")
 
+(defvar omacs-sched-catalog-wait 10
+  "Seconds to wait for omp's model list when choosing a thinking level.")
+
 (defvar omacs-sched-edit--model-history nil
   "Model values entered when creating a task, newest first.")
 
+(defvar omacs-sched-edit--thinking-history nil
+  "Answers to the thinking level question, newest first.")
+
 (add-to-list 'completion-category-defaults '(omacs-sched-model (styles flex)))
 
-(defun omacs-sched-edit--model-entries (text)
-  "Return candidate and annotation pairs from the model catalog JSON TEXT."
+(defun omacs-sched-edit--parse-models (text)
+  "Parse model catalog JSON TEXT into a level index and completion entries.
+Return (LEVEL-INDEX . ENTRIES), with each model's levels in catalog order."
   (let* ((data (json-parse-string text :null-object nil :false-object nil))
          (models (gethash "models" data))
+         (level-index (make-hash-table :test #'equal))
          entries)
     (unless (vectorp models)
       (error "Expected a model array"))
     (seq-doseq (model models)
-      (let ((selector (gethash "selector" model))
-            (name (gethash "name" model))
-            (levels (gethash "thinking" model)))
+      (let ((selector (gethash "selector" model)))
         (when (and (stringp selector) (not (string-empty-p selector)))
-          (push (cons selector (and (stringp name) name)) entries)
-          (when (vectorp levels)
-            (seq-doseq (level levels)
-              (when (stringp level)
-                (push (cons (concat selector ":" level) (and (stringp name) name))
-                      entries)))))))
-    (nreverse entries)))
+          (let* ((name (gethash "name" model))
+                 (annotation (and (stringp name) name))
+                 (thinking (gethash "thinking" model))
+                 (levels (and (vectorp thinking) (seq-filter #'stringp thinking))))
+            (puthash selector levels level-index)
+            (push (cons selector annotation) entries)
+            (dolist (level levels)
+              (push (cons (concat selector ":" level) annotation) entries))))))
+    (cons level-index (nreverse entries))))
 
-(defun omacs-sched-edit--role-entries (text)
-  "Return role candidates and their annotations from JSON TEXT."
+(defun omacs-sched-edit--parse-roles (text)
+  "Parse role candidates and their annotations from JSON TEXT.
+Return (t . ENTRIES), even when there are no roles."
   (let* ((data (json-parse-string text :null-object nil :false-object nil))
          (roles (gethash "value" data))
          entries)
@@ -736,11 +745,11 @@ Return non-nil when the definition was deleted."
                (when (stringp model)
                  (push (cons (concat "@" role) model) entries)))
              roles)
-    (nreverse entries)))
+    (cons t (nreverse entries))))
 
 (defun omacs-sched-edit--query (program args parse callback)
   "Run PROGRAM with ARGS, using PARSE on stdout and passing the result to CALLBACK.
-Pass nil on failure or (t . ENTRIES) on success."
+Pass nil on failure or the result of PARSE on success."
   (let ((stdout (generate-new-buffer " *omacs-sched catalog*"))
         (stderr (make-pipe-process :name "omacs-sched catalog stderr"
                                    :filter #'ignore :noquery t))
@@ -758,7 +767,7 @@ Pass nil on failure or (t . ENTRIES) on success."
                           (and (zerop (process-exit-status process))
                                (with-current-buffer stdout
                                  (condition-case nil
-                                     (cons t (funcall parse (buffer-string)))
+                                     (funcall parse (buffer-string))
                                    (error nil)))))
                (delete-process stderr)
                (kill-buffer stdout)))))
@@ -783,13 +792,13 @@ Pass nil on failure or (t . ENTRIES) on success."
                      (progn (require 'omacs) omacs-omp-program))))
     (setq omacs-sched-edit--catalog catalog)
     (omacs-sched-edit--query
-     program '("models" "--json") #'omacs-sched-edit--model-entries
+     program '("models" "--json") #'omacs-sched-edit--parse-models
      (lambda (result)
        (setf (omacs-sched-edit--catalog-models catalog) result)
        (cl-decf (omacs-sched-edit--catalog-pending catalog))
        (omacs-sched-edit--fill-catalog catalog)))
     (omacs-sched-edit--query
-     program '("config" "get" "modelRoles" "--json") #'omacs-sched-edit--role-entries
+     program '("config" "get" "modelRoles" "--json") #'omacs-sched-edit--parse-roles
      (lambda (result)
        (setf (omacs-sched-edit--catalog-roles catalog) result)
        (cl-decf (omacs-sched-edit--catalog-pending catalog))
@@ -856,6 +865,74 @@ Pass nil on failure or (t . ENTRIES) on success."
                                (omacs-sched-edit--catalog-entries omacs-sched-edit--catalog))
                           input predicate)))
 
+(defun omacs-sched-edit--catalog-loading-p ()
+  "Return non-nil while the current catalog has pending queries."
+  (and omacs-sched-edit--catalog
+       (> (omacs-sched-edit--catalog-pending omacs-sched-edit--catalog) 0)))
+
+(defun omacs-sched-edit--models-loading-p ()
+  "Return non-nil while the catalog is loading and no models have arrived."
+  (and (omacs-sched-edit--catalog-loading-p)
+       (not (omacs-sched-edit--catalog-models omacs-sched-edit--catalog))))
+
+(defun omacs-sched-edit--await-level-index ()
+  "Wait for the models query and return its level index if available."
+  (when (omacs-sched-edit--models-loading-p)
+    (let ((deadline (+ (float-time) omacs-sched-catalog-wait)))
+      (unwind-protect
+          (progn
+            (message "Waiting for omp's model list…")
+            (while (and (omacs-sched-edit--models-loading-p)
+                        (< (float-time) deadline))
+              (accept-process-output nil 0.05)))
+        (message nil))))
+  (when-let* ((catalog omacs-sched-edit--catalog)
+              (index (car (omacs-sched-edit--catalog-models catalog))))
+    (unless (zerop (hash-table-count index))
+      index)))
+
+(defun omacs-sched-edit--split-model (value level-index)
+  "Return (SELECTOR . LEVEL) for VALUE in LEVEL-INDEX, or nil if unknown."
+  (when (and level-index (not (string-prefix-p "@" value)))
+    (if (not (eq (gethash value level-index t) t))
+        (cons value nil)
+      (when-let* ((colon (cl-position ?: value :from-end t))
+                  (selector (substring value 0 colon))
+                  ((not (eq (gethash selector level-index t) t))))
+        (cons selector (substring value (1+ colon)))))))
+
+(defun omacs-sched-edit--read-thinking (levels &optional current new)
+  "Read a level from LEVELS, marking CURRENT and returning nil for default.
+For a NEW task, prefer the configured default or a previous answer."
+  (let* ((candidates (cons "default" levels))
+         (default (or (if new
+                          (or (car (member omacs-sched-default-thinking levels))
+                              (seq-find (lambda (answer) (member answer candidates))
+                                        omacs-sched-edit--thinking-history))
+                        (car (member current candidates)))
+                      "default"))
+         (annotation (lambda (level)
+                       (cond
+                        ((equal level "default") "  omp's own setting")
+                        ((equal level current) "  Current"))))
+         (answer
+          (completing-read
+           "Thinking level: "
+           (lambda (input predicate action)
+             (if (eq action 'metadata)
+                 `(metadata (category . omacs-thinking)
+                            (annotation-function . ,annotation)
+                            (display-sort-function . identity)
+                            (cycle-sort-function . identity))
+               (complete-with-action action candidates input predicate)))
+           nil t nil 'omacs-sched-edit--thinking-history default)))
+    (unless (equal answer "default")
+      answer)))
+
+(defun omacs-sched-edit--model-value (selector level)
+  "Return SELECTOR with the optional LEVEL suffix."
+  (if level (concat selector ":" level) selector))
+
 (defun omacs-sched-edit--drawer-end ()
   "Return the position of the first drawer's closing line, or nil."
   (save-excursion
@@ -872,6 +949,10 @@ Pass nil on failure or (t . ENTRIES) on success."
 (defun omacs-sched-edit--value-regexp (key)
   "Return a regexp matching a property with KEY and capturing its value."
   (concat "^:" key ":[ \t]*\\(.*?\\)[ \t]*$"))
+
+(defconst omacs-sched-edit--model-line-regexp
+  (omacs-sched-edit--value-regexp "\\(MODEL\\(?:_[[:alnum:]][[:alnum:]_-]*\\)?\\)")
+  "Regexp capturing a model property key and its value.")
 
 (defun omacs-sched-edit--property-bounds (key)
   "Return the value bounds for property KEY in the first drawer."
@@ -899,10 +980,9 @@ Pass nil on failure or (t . ENTRIES) on success."
             (save-excursion
               (beginning-of-line)
               (let ((case-fold-search t))
-                (when (and (looking-at (omacs-sched-edit--value-regexp
-                                        "MODEL\\(?:_[[:alnum:]]+\\(?:[_-][[:alnum:]]+\\)*\\)?"))
-                           (<= (match-beginning 1) position (match-end 1)))
-                  (list (match-beginning 1) (match-end 1)
+                (when (and (looking-at omacs-sched-edit--model-line-regexp)
+                           (<= (match-beginning 2) position (match-end 2)))
+                  (list (match-beginning 2) (match-end 2)
                         #'omacs-sched-edit--model-table :exclusive 'no))))))))))
 
 ;;; Task editing
@@ -931,8 +1011,18 @@ Pass nil on failure or (t . ENTRIES) on success."
       (omacs-sched-edit-mode 1))
     (pop-to-buffer-same-window buffer)))
 
+(defun omacs-sched-edit--new-model-value (value index)
+  "Using INDEX, ask for a level when VALUE is a known bare model with levels."
+  (let ((model (omacs-sched-edit--split-model value index)))
+    (if-let* ((model)
+              ((not (cdr model)))
+              (levels (gethash (car model) index)))
+        (omacs-sched-edit--model-value (car model)
+                                     (omacs-sched-edit--read-thinking levels nil t))
+      value)))
+
 (defun omacs-sched-edit-new ()
-  "Ask for a title and model, then open a new task definition."
+  "Ask for a title, model and applicable thinking level for a new task."
   (interactive)
   (unless omacs-sched-edit--catalog
     (omacs-sched-refresh-models))
@@ -941,23 +1031,69 @@ Pass nil on failure or (t . ENTRIES) on success."
          (default (or omacs-sched-default-model (car omacs-sched-edit--model-history))))
     (when (string-empty-p title)
       (user-error "Title: enter a task title"))
-    (let* ((prompt (if (> (omacs-sched-edit--catalog-pending omacs-sched-edit--catalog) 0)
+    (let* ((prompt (if (omacs-sched-edit--catalog-loading-p)
                        "Model (loading the list…): "
                      "Model: "))
-           (model (string-trim (completing-read prompt #'omacs-sched-edit--model-table
-                                               nil nil nil 'omacs-sched-edit--model-history default)))
+           (answer (string-trim (completing-read prompt #'omacs-sched-edit--model-table
+                                                nil nil nil 'omacs-sched-edit--model-history default)))
+           (needs-index (and (not (string-empty-p answer)) (not (string-prefix-p "@" answer))))
+           (index (and needs-index (omacs-sched-edit--await-level-index)))
+           (model (omacs-sched-edit--new-model-value answer index))
            (text (omacs-sched-store-template
                   (list :id (org-id-uuid) :title title :model model
                         :directory (abbreviate-file-name (directory-file-name directory))
                         :approval omacs-sched-default-approval :max-time omacs-sched-default-max-time
                         :max-cost omacs-sched-default-max-cost :host omacs-sched-host))))
-      (add-to-history 'omacs-sched-edit--model-history model)
+      (add-to-history 'omacs-sched-edit--model-history answer)
       (make-directory (omacs-sched-store-directory) t)
       (let ((buffer (omacs-sched-edit--visit (omacs-sched-edit--new-file title))))
         (with-current-buffer buffer
           (insert text)
           (goto-char (point-min))
-          (search-forward "\n* Prompt\n"))))))
+          (search-forward "\n* Prompt\n")))
+      (when (and needs-index (not index))
+        (message "omp's model list is not available; no thinking level was asked")))))
+
+(defun omacs-sched-edit--target-model ()
+  "Return (KEY BEGIN . END) for the model line to edit, or nil.
+Prefer the model property at point in the first drawer to the main model."
+  (or (save-excursion
+        (let ((end (omacs-sched-edit--drawer-end))
+              (case-fold-search t))
+          (when (and end (< (point) end))
+            (beginning-of-line)
+            (when (looking-at omacs-sched-edit--model-line-regexp)
+              (cons (upcase (match-string-no-properties 1))
+                    (cons (match-beginning 2) (match-end 2)))))))
+      (when-let* ((bounds (omacs-sched-edit--property-bounds "MODEL")))
+        (cons "MODEL" bounds))))
+
+(defun omacs-sched-set-thinking ()
+  "Change the thinking level of a model in the first property drawer."
+  (interactive)
+  (save-restriction
+    (widen)
+    (pcase-let* ((`(,key ,begin . ,end)
+                  (or (omacs-sched-edit--target-model)
+                      (user-error "MODEL: no such property in the first drawer")))
+                 (old (buffer-substring-no-properties begin end)))
+      (when (string-prefix-p "@" old)
+        (user-error "%s: thinking level belongs to the role's model" key))
+      (let* ((index (or (omacs-sched-edit--await-level-index)
+                        (user-error "%s: no model catalog; run M-x omacs-sched-refresh-models" key)))
+             (model (or (omacs-sched-edit--split-model old index)
+                        (user-error "%s: model is not in the catalog: %s" key old)))
+             (selector (car model))
+             (levels (or (gethash selector index)
+                         (user-error "%s: model has no thinking levels: %s" key selector)))
+             (level (omacs-sched-edit--read-thinking levels (cdr model)))
+             (value (omacs-sched-edit--model-value selector level)))
+        (unless (equal old value)
+          (save-excursion
+            (goto-char begin)
+            (delete-region begin end)
+            (insert value)))
+        (message "%s: %s" key value)))))
 
 (defun omacs-sched-edit-task (task)
   "Open the definition of TASK in the scheduled task editor."
@@ -1056,7 +1192,8 @@ Pass nil on failure or (t . ENTRIES) on success."
   :lighter " Sched"
   :keymap (define-keymap "C-c C-c" #'omacs-sched-edit--save
                          "C-c C-k" #'omacs-sched-edit--cancel
-                         "C-c C-s" #'omacs-sched-set-schedule)
+                         "C-c C-s" #'omacs-sched-set-schedule
+                         "C-c C-t" #'omacs-sched-set-thinking)
   (if omacs-sched-edit-mode
       (progn
         (add-hook 'completion-at-point-functions #'omacs-sched-edit--model-capf nil t)

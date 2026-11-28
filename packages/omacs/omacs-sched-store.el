@@ -99,6 +99,11 @@ Write every message in Org mode syntax, never in Markdown:
   "Model offered when creating a task, or nil to offer the last one used."
   :type '(choice (const nil) string))
 
+(defcustom omacs-sched-default-thinking nil
+  "Thinking level offered for a new task's model, if that model accepts it.
+If nil or unsupported, offer the last answer accepted by the model."
+  :type '(choice (const nil) string))
+
 (defcustom omacs-sched-default-approval "yolo"
   "Approval mode in a new task definition."
   :type '(choice (const "yolo") (const "write") (const "always-ask")))

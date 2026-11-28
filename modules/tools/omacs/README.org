@@ -147,9 +147,16 @@ The read-only view updates while a run is in progress.
 | =g=           | Refresh the view. |
 | =q=           | Return to the list. |
 
+=c= asks for a title, a model and the model's thinking level. The level
+is written after the model, as omp reads it:
+=openai-codex/gpt-6.2-sol:high=. =default= writes none, and omp uses its
+own setting. If omp's model list is still loading, =c= waits for it, ten
+seconds at most.
+
 In the editor, =C-c C-c= validates and saves, shows the next three slots,
 and returns to the list. =C-c C-k= abandons the edit; =C-c C-s= opens
-the schedule helper.
+the schedule helper. =C-c C-t= asks for the thinking level of the model
+on the current line, or of =MODEL= from anywhere else.
 
 ** Options
 | Option                         | Default                      | Meaning |
@@ -167,6 +174,7 @@ the schedule helper.
 | =omacs-sched-keep-runs=        | =30=                         | Target number of finished runs to keep per task and host. |
 | =omacs-sched-instructions=     | Design section 9.4           | Text appended to the system prompt for every run. |
 | =omacs-sched-default-model=    | =nil=                        | Model offered for a new task; =nil= offers the last one used. |
+| =omacs-sched-default-thinking= | =nil=                        | Thinking level offered for a new task's model; =nil= offers the last one used. |
 | =omacs-sched-default-approval= | =yolo=                       | Approval setting in a new task. |
 | =omacs-sched-default-max-time= | =30m=                        | Time limit in a new task. |
 | =omacs-sched-default-max-cost= | =1.00=                       | Cost limit in a new task. |
