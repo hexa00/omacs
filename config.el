@@ -106,6 +106,16 @@ DIRECTION is `left', `right', `above' or `below'."
         :localleader
         :desc "Toggle live Markdown preview" "p" #'my/markdown-toggle-preview))
 
+;; C-+ and C-- zoom the current buffer's text (C-- replaces
+;; `negative-argument'; M-- still gives it).  In a WebKit pane, such as the
+;; Markdown preview, they zoom the page instead.
+(map! "C-+" #'text-scale-increase
+      "C--" #'text-scale-decrease)
+(after! xwidget
+  (map! :map xwidget-webkit-mode-map
+        "C-+" #'xwidget-webkit-zoom-in
+        "C--" #'xwidget-webkit-zoom-out))
+
 ;; Emacs resumes the Doom session it was left with: the files and windows, and
 ;; the omacs conversations in them.  This is "Reload last session"
 ;; (`doom/quickload-session', `C-c q l') without its question.  An Emacs that
