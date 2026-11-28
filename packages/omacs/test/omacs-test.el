@@ -37,6 +37,7 @@
 (require 'omacs-session)
 (require 'cl-lib)
 (require 'ert)
+(require 'filenotify)
 (require 'json)
 (require 'seq)
 (require 'subr-x)
@@ -58,6 +59,50 @@ TIMEOUT defaults to five seconds.  Return nil if the deadline expires."
     (while (and (not (setq result (funcall predicate))) (< (float-time) deadline))
       (accept-process-output nil (max 0 (min 0.025 (- deadline (float-time))))))
     result))
+
+(defun omacs-test-check-scheduler-resources (body)
+  "Run BODY, checking that it leaves the same file watches and scheduler timers."
+  (cl-labels ((scheduler-timers ()
+                (cl-remove-if-not
+                 (lambda (timer)
+                   (let ((function (timer--function timer)))
+                     (and (symbolp function)
+                          (string-prefix-p "omacs-sched-" (symbol-name function)))))
+                 (append timer-list timer-idle-list))))
+    (let ((watches (copy-hash-table file-notify-descriptors))
+          (timers (scheduler-timers))
+          completed)
+      (unwind-protect
+          (prog1 (funcall body)
+            (setq completed t))
+        (let* ((added-watches
+                (cl-loop for descriptor being the hash-keys of file-notify-descriptors
+                         unless (gethash descriptor watches) collect descriptor))
+               (watch-directories
+                (mapcar (lambda (descriptor)
+                          (file-notify--watch-directory (gethash descriptor file-notify-descriptors)))
+                        added-watches))
+               (removed-directories
+                (cl-loop for descriptor being the hash-keys of watches using (hash-value watch)
+                         unless (gethash descriptor file-notify-descriptors)
+                         collect (file-notify--watch-directory watch)))
+               (current-timers (scheduler-timers))
+               (added-timers (cl-set-difference current-timers timers :test #'eq))
+               (removed-timers (cl-set-difference timers current-timers :test #'eq)))
+          ;; Contain a leak so unrelated tests still run on Emacs 30.
+          (dolist (descriptor added-watches)
+            (ignore-errors (file-notify-rm-watch descriptor)))
+          (when added-watches
+            (setq added-timers
+                  (cl-union added-timers
+                            (cl-set-difference (scheduler-timers) timers :test #'eq)
+                            :test #'eq)))
+          (mapc #'cancel-timer added-timers)
+          (when (and completed (or added-watches removed-directories added-timers removed-timers))
+            (ert-fail (list "Scheduler test changed file watches or timers"
+                            :added-watches watch-directories :removed-watches removed-directories
+                            :added-timers (mapcar #'timer--function added-timers)
+                            :removed-timers (mapcar #'timer--function removed-timers)))))))))
 
 (defun omacs-test-ready-p (session)
   "Return non-nil when SESSION finished startup and can take input."

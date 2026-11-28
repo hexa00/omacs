@@ -1,0 +1,406 @@
+;;; omacs-sched-edit-test.el --- Scheduled task editor tests  -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;; This file is free software: you can redistribute it and/or modify it
+;; under the terms of the GNU General Public License as published by the
+;; Free Software Foundation, either version 3 of the License, or (at your
+;; option) any later version.
+;; This file is distributed in the hope that it will be useful, but
+;; WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;; General Public License for more details.
+;; You should have received a copy of the GNU General Public License
+;; along with this file.  If not, see <https://www.gnu.org/licenses/>.
+
+;;; Commentary:
+
+;; Test completion, task editing and the schedule helper against the real store.
+
+;;; Code:
+
+(require 'ert)
+(require 'omacs-sched)
+
+(defconst omacs-sched-edit-test--fixtures
+  (expand-file-name "fixtures/" (file-name-directory (or load-file-name buffer-file-name)))
+  "Directory of the recorded model catalog and user roles.")
+
+(defconst omacs-sched-edit-test--now
+  (time-convert (encode-time '(0 0 12 29 11 2026 nil nil t)) 'integer)
+  "Fixed test clock: 2026-11-29 at noon UTC.")
+
+(defun omacs-sched-edit-test--fixture (name)
+  "Return the text of catalog fixture NAME."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name name omacs-sched-edit-test--fixtures))
+    (buffer-string)))
+
+(defun omacs-sched-edit-test--catalog ()
+  "Return a populated catalog using the two recorded CLI responses."
+  (let ((catalog (make-omacs-sched-edit--catalog
+                  :models (cons t (omacs-sched-edit--model-entries
+                                   (omacs-sched-edit-test--fixture "sched-models.json")))
+                  :roles (cons t (omacs-sched-edit--role-entries
+                                  (omacs-sched-edit-test--fixture "sched-roles.json"))))))
+    (omacs-sched-edit--fill-catalog catalog)
+    catalog))
+
+(defun omacs-sched-edit-test--matches (input)
+  "Return model completions for INPUT in display order."
+  (let* ((table #'omacs-sched-edit--model-table)
+         (metadata (completion-metadata input table nil))
+         (matches (completion-all-completions input table nil (length input))))
+    (when matches
+      (setcdr (last matches) nil)
+      (funcall (completion-metadata-get metadata 'display-sort-function) matches))))
+
+(ert-deftest omacs-sched-edit-test-model-candidates ()
+  (let* ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+         (candidates (all-completions "" #'omacs-sched-edit--model-table))
+         (metadata (completion-metadata "" #'omacs-sched-edit--model-table nil))
+         (annotation (completion-metadata-get metadata 'annotation-function)))
+    (should (= (length candidates) 599))
+    (should (eq (completion-metadata-get metadata 'category) 'omacs-sched-model))
+    (dolist (candidate '("anthropic/claude-opus-5-5" "anthropic/claude-opus-5-5:max"
+                         "neuralwatt/qwen3.6-35b-fast" "@slow" "@review-agent"))
+      (should (member candidate candidates)))
+    (should-not (member "neuralwatt/qwen3.6-35b-fast:high" candidates))
+    (should (equal (funcall annotation "anthropic/claude-opus-5-5:high") "  Claude Opus 5.5"))
+    (should (equal (funcall annotation "@slow") "  anthropic/claude-opus-5-5:high"))
+    (should (member "review-agent" (omacs-sched-edit-known-roles)))))
+
+(ert-deftest omacs-sched-edit-test-model-ranking ()
+  (let ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog))
+        (completion-styles '(basic))
+        (completion-category-overrides nil))
+    (dolist (case '(("opus5hi" "anthropic/claude-opus-5:high" "anthropic/claude-opus-5:xhigh"
+                    "anthropic/claude-opus-4-5:high")
+                   ("opus55high" "anthropic/claude-opus-5-5:high" "anthropic/claude-opus-5-5:xhigh"
+                    "anthropic/claude-opus-4-5-20251101:high")
+                   ("kimi" "fireworks/kimi-k3" "fireworks/kimi-k2.5" "fireworks/kimi-k2.6")
+                   ("kimipro" "fireworks/kimi-k3.1-pro" "neuralwatt/kimi-k3.1-pro"
+                    "fireworks/kimi-k3.1-pro:low")
+                   ("qw36fast" "neuralwatt/qwen3.6-35b-fast")
+                   ("dsflash" "fireworks/deepseek-v4-flash" "fireworks/deepseek-v4-flash:low"
+                    "fireworks/deepseek-v4-flash:max")
+                   ("@sl" "@slow" "@smol")))
+      (should (equal (seq-take (omacs-sched-edit-test--matches (car case)) 3) (cdr case))))))
+
+(ert-deftest omacs-sched-edit-test-model-completion-positions ()
+  (let ((omacs-sched-edit--catalog (omacs-sched-edit-test--catalog)))
+    (with-temp-buffer
+      (org-mode)
+      (omacs-sched-edit-mode 1)
+      (insert ":PROPERTIES:\n:MODEL:  opus55high\n:MODEL_REVIEW_AGENT: @sl\n:MODEL_TINY: \n"
+              ":SCHEDULE: manual\n:END:\n:MODEL: after\n* Prompt\n:MODEL: inside\n")
+      (dolist (case '((":MODEL:  opus55high" . "opus55high")
+                     (":MODEL_REVIEW_AGENT: @sl" . "@sl")
+                     (":MODEL_TINY: " . "")))
+        (goto-char (point-min))
+        (search-forward (car case))
+        (pcase-let ((`(,beg ,end ,table . ,_) (omacs-sched-edit--model-capf)))
+          (should (equal (buffer-substring beg end) (cdr case)))
+          (should (eq (completion-metadata-get (completion-metadata "" table nil) 'category)
+                      'omacs-sched-model))))
+      (dolist (line '(":MODEL" ":SCHEDULE: manual" ":MODEL: after" ":MODEL: inside"))
+        (goto-char (point-min))
+        (search-forward line)
+        (should-not (omacs-sched-edit--model-capf))))))
+
+(defun omacs-sched-edit-test--await-catalog ()
+  "Wait for the test catalog processes and their sentinels to finish."
+  (let ((deadline (+ (float-time) 5))
+        (owned (lambda (process) (string-prefix-p "omacs-sched catalog" (process-name process)))))
+    (while (and (cl-some owned (process-list)) (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (should-not (cl-some owned (process-list)))))
+
+(defun omacs-sched-edit-test--install-catalog-stub (program)
+  "Write a catalog stub to PROGRAM and set up its fixture environment."
+  (setenv "SCHED_MODELS" (expand-file-name "sched-models.json" omacs-sched-edit-test--fixtures))
+  (setenv "SCHED_ROLES" (expand-file-name "sched-roles.json" omacs-sched-edit-test--fixtures))
+  (setenv "SCHED_MODEL_GATE" nil)
+  (setenv "SCHED_ROLE_EXIT" "0")
+  (with-temp-file program
+    (insert "#!/bin/sh\ncase \"$*\" in\n"
+            "  'models --json')\n"
+            "    waited=0\n"
+            "    until [ -z \"$SCHED_MODEL_GATE\" ] || [ -e \"$SCHED_MODEL_GATE\" ]; do\n"
+            "      waited=$((waited + 1)); [ \"$waited\" -lt 500 ] || exit 1\n"
+            "      sleep 0.01\n"
+            "    done\n"
+            "    cat \"$SCHED_MODELS\";;\n"
+            "  'config get modelRoles --json') cat \"$SCHED_ROLES\"; exit \"$SCHED_ROLE_EXIT\";;\n"
+            "  *) exit 1;;\nesac\n"))
+  (set-file-modes program #o700))
+
+(ert-deftest omacs-sched-edit-test-background-catalog ()
+  (let* ((tmp (make-temp-file "omacs-sched-edit-catalog-" t))
+         (program (expand-file-name "omp" tmp))
+         (process-environment (copy-sequence process-environment))
+         (omacs-sched-omp-program program)
+         (omacs-sched-edit--catalog nil))
+    (unwind-protect
+        (progn
+          (omacs-sched-edit-test--install-catalog-stub program)
+          (should-not (omacs-sched-edit-test--matches "@sl"))
+          (omacs-sched-refresh-models)
+          (should-not (omacs-sched-edit-test--matches "@sl"))
+          (omacs-sched-edit-test--await-catalog)
+          (should (equal (omacs-sched-edit-test--matches "@sl") '("@slow" "@smol")))
+          (setenv "SCHED_ROLE_EXIT" "1")
+          (omacs-sched-refresh-models)
+          (omacs-sched-edit-test--await-catalog)
+          (should-not (all-completions "" #'omacs-sched-edit--model-table))
+          (should-not (omacs-sched-edit-known-roles)))
+      (delete-directory tmp t))))
+
+(ert-deftest omacs-sched-edit-test-schedule-kinds-and-round-trips ()
+  (let ((now omacs-sched-edit-test--now))
+    (dolist (case '(("manual" manual)
+                   ("once 2026-12-01 09:00" once :date "2026-12-01 09:00")
+                   ("cron 45 14 * * *" daily :hour 14 :minute 45)
+                   ("cron 0 9 * * 1-5" weekly :hour 9 :minute 0 :days (1 2 3 4 5))
+                   ("cron 25 8 * * 1,6-7" weekly :hour 8 :minute 25 :days (1 6 7))
+                   ("cron 0 9 31 * *" monthly :hour 9 :minute 0 :month-day 31)
+                   ("every 2h from 2026-12-01 09:00" interval :count 2 :unit h :date "2026-12-01 09:00")
+                   ("every 1mo from 2026-12-31 17:23" interval :count 1 :unit mo :date "2026-12-31 17:23")
+                   ("cron */15 * * * *" cron :cron "*/15 * * * *")
+                   ("cron 0 9 1 * 1" cron :cron "0 9 1 * 1")))
+      (pcase-let* ((`(,line ,kind . ,fields) case)
+                   (state (omacs-sched-edit--open-schedule line "UTC" now)))
+        (should (eq (omacs-sched-edit--schedule-kind state) kind))
+        (while fields
+          (let* ((name (substring (symbol-name (pop fields)) 1))
+                 (accessor (intern (concat "omacs-sched-edit--schedule-" name))))
+            (should (equal (funcall accessor state) (pop fields)))))
+        (should (equal (omacs-sched-edit--schedule-line state) line)))))
+  (let* ((state (omacs-sched-edit--open-schedule "cron 0 9 1-31 * 1" "UTC" omacs-sched-edit-test--now)))
+    ;; A full range still uses cron's OR when the day fields do not start with *.
+    (should (eq (omacs-sched-edit--schedule-kind state) 'daily))
+    (should (equal (omacs-sched-edit--schedule-line state) "cron 0 9 * * *")))
+  (let ((state (omacs-sched-edit--open-schedule "once [2026-12-01 Tue 09:00]" "UTC"
+                                                omacs-sched-edit-test--now)))
+    (should (equal (omacs-sched-edit--schedule-line state) "once 2026-12-01 09:00"))))
+
+(ert-deftest omacs-sched-edit-test-schedule-unavailable-slots ()
+  (let* ((now omacs-sched-edit-test--now)
+         (state (omacs-sched-edit--open-schedule "cron 0 9 31 2 *" "UTC" now)))
+    (should (eq (omacs-sched-edit--schedule-kind state) 'manual))
+    (should (string-match-p "never occurs" (omacs-sched-edit--schedule-note state)))
+    (setf (omacs-sched-edit--schedule-kind state) 'cron
+          (omacs-sched-edit--schedule-cron state) "0 9 31 2 *")
+    (should (string-match-p "never occurs" (cdr (omacs-sched-edit--preview state now))))
+    (setf (omacs-sched-edit--schedule-kind state) 'once
+          (omacs-sched-edit--schedule-date state) "2026-11-01 12:00")
+    (should (string-match-p "no upcoming slots" (cdr (omacs-sched-edit--preview state now))))))
+
+(defmacro omacs-sched-edit-test--with-store (&rest body)
+  "Run BODY against an empty temporary store with a fixed clock."
+  (declare (indent 0))
+  `(let* ((root (make-temp-file "omacs-sched-edit-" t))
+          (default-directory (file-name-as-directory root))
+          (omacs-sched-directory (expand-file-name "store/" root))
+          (omacs-sched-state-directory (expand-file-name "state/" root))
+          (omacs-sched-host "test")
+          (omacs-sched-default-model "provider/model")
+          (omacs-sched-edit--catalog (make-omacs-sched-edit--catalog))
+          (omacs-sched-edit--model-history nil)
+          (omacs-sched-clock-function (lambda () omacs-sched-edit-test--now))
+          (enable-local-variables nil)
+          (enable-local-eval nil)
+          returned)
+     (unwind-protect
+         (save-window-excursion
+           (cl-letf (((symbol-function 'omacs-sched) (lambda () (setq returned t))))
+             ,@body))
+       (dolist (buffer (buffer-list))
+         (when-let* ((file (buffer-file-name buffer))
+                     ((string-prefix-p omacs-sched-directory file)))
+           (with-current-buffer buffer (set-buffer-modified-p nil))
+           (kill-buffer buffer)))
+       (delete-directory root t))))
+
+(defun omacs-sched-edit-test--new (title)
+  "Create a task named TITLE accepting the default model."
+  (cl-letf (((symbol-function 'read-string) (lambda (&rest _) title))
+            ((symbol-function 'completing-read) (lambda (_ _ &rest args) (nth 4 args))))
+    (omacs-sched-edit-new)))
+
+(ert-deftest omacs-sched-edit-test-new-task-prefetches-catalog ()
+  (omacs-sched-edit-test--with-store
+    (let* ((omacs-sched-edit--catalog nil)
+           (omacs-sched-omp-program (expand-file-name "omp" root))
+           (gate (expand-file-name "respond" root))
+           (process-environment (copy-sequence process-environment))
+           (model "anthropic/claude-opus-5-5:high"))
+      (omacs-sched-edit-test--install-catalog-stub omacs-sched-omp-program)
+      (setenv "SCHED_MODEL_GATE" gate)
+      (unwind-protect
+          (cl-letf (((symbol-function 'read-string)
+                     (lambda (&rest _)
+                       (should
+                        (cl-some (lambda (process)
+                                   (and (process-live-p process)
+                                        (equal (process-command process)
+                                               (list omacs-sched-omp-program "models" "--json"))))
+                                 (process-list)))
+                       "Prefetched task"))
+                    ((symbol-function 'completing-read)
+                     (lambda (prompt table &rest _)
+                       (should (equal prompt "Model (loading the list…): "))
+                       (should-not (all-completions "" table))
+                       (write-region "" nil gate nil 'silent)
+                       (omacs-sched-edit-test--await-catalog)
+                       (should (member model (all-completions model table)))
+                       model)))
+            (omacs-sched-edit-new)
+            (should (equal (omacs-sched-edit--property "MODEL") model)))
+        (write-region "" nil gate nil 'silent)
+        (omacs-sched-edit-test--await-catalog))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Another task"))
+                ((symbol-function 'completing-read)
+                 (lambda (prompt table &rest _)
+                   (should (equal prompt "Model: "))
+                   (should (member model (all-completions model table)))
+                   model)))
+        (omacs-sched-edit-new)))))
+
+(defun omacs-sched-edit-test--key (key)
+  "Invoke the editing command bound to KEY in the current buffer."
+  (call-interactively (key-binding (kbd key))))
+
+(ert-deftest omacs-sched-edit-test-new-task-saves-with-next-slots ()
+  (omacs-sched-edit-test--with-store
+    (let ((omacs-sched-default-approval "write")
+          (omacs-sched-default-max-time "17m")
+          (omacs-sched-default-max-cost "0.50"))
+      (omacs-sched-edit-test--new "First task"))
+    (let ((file buffer-file-name)
+          (buffer (current-buffer))
+          echo)
+      (should (file-directory-p omacs-sched-directory))
+      (should-not (file-exists-p file))
+      (should (derived-mode-p 'org-mode))
+      (insert "Review changes.\n")
+      (let ((task (car (omacs-sched-edit--validate))))
+        (should-not (omacs-sched-task-problems task))
+        (should (equal (omacs-sched-task-model task) "provider/model"))
+        (should (equal (omacs-sched-task-approval task) "write"))
+        (should (equal (omacs-sched-task-max-time-text task) "17m"))
+        (should (equal (omacs-sched-task-max-cost task) "0.50"))
+        (should (equal (omacs-sched-task-hosts task) '("test")))
+        (should (equal (omacs-sched-task-directory task) root)))
+      (goto-char (point-min))
+      (re-search-forward "^:ENABLED:.*$")
+      (replace-match ":ENABLED: yes" t t)
+      (re-search-forward "^:SCHEDULE:.*$")
+      (replace-match ":SCHEDULE: cron 0 9 * * 1-5\n:ZONE: UTC" t t)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args) (setq echo (and format (apply #'format format args))))))
+        (omacs-sched-edit-test--key "C-c C-c"))
+      (should returned)
+      (should (file-exists-p file))
+      (should (buffer-live-p buffer))
+      (should (string-match-p "2026-11-30 09:00.*2026-12-01 09:00.*2026-12-02 09:00" echo)))))
+
+(ert-deftest omacs-sched-edit-test-missing-model-refuses-save ()
+  (omacs-sched-edit-test--with-store
+    (omacs-sched-edit-test--new "Needs model")
+    (insert "Review changes.\n")
+    (goto-char (point-min))
+    (re-search-forward "^:MODEL:.*\n")
+    (replace-match "")
+    (let ((problem (should-error (omacs-sched-edit-test--key "C-c C-c") :type 'user-error)))
+      (should (string-match-p "MODEL" (cadr problem))))
+    (should-not (file-exists-p buffer-file-name))
+    (should-not returned)
+    (let (echo)
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args) (setq echo (and format (apply #'format format args))))))
+        (save-buffer))
+      (should (string-match-p "MODEL" echo)))
+    (should (file-exists-p buffer-file-name))
+    (should-not returned)))
+
+(ert-deftest omacs-sched-edit-test-duplicate-id-refuses-save ()
+  (omacs-sched-edit-test--with-store
+    (omacs-sched-edit-test--new "Unique task")
+    (insert "Review changes.\n")
+    (write-region (point-min) (point-max) (expand-file-name "other.org" omacs-sched-directory))
+    (let ((problem (should-error (omacs-sched-edit-test--key "C-c C-c") :type 'user-error)))
+      (should (string-match-p "duplicate task ID" (cadr problem))))
+    (should-not (file-exists-p buffer-file-name))))
+
+(ert-deftest omacs-sched-edit-test-new-task-cancels-and-slugs ()
+  (omacs-sched-edit-test--with-store
+    (omacs-sched-edit-test--new " Café, déjà vu! ")
+    (let* ((first (current-buffer))
+           (file buffer-file-name))
+      (should (equal (file-name-nondirectory file) "café-déjà-vu.org"))
+      (omacs-sched-edit-test--new "Café déjà-vu")
+      (should (equal (file-name-nondirectory buffer-file-name) "café-déjà-vu-2.org"))
+      (should-not (equal (omacs-sched-edit--property "ID")
+                         (with-current-buffer first (omacs-sched-edit--property "ID"))))
+      (switch-to-buffer first)
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) nil)))
+        (omacs-sched-edit-test--key "C-c C-k"))
+      (should (buffer-live-p first))
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+        (omacs-sched-edit-test--key "C-c C-k"))
+      (should returned)
+      (should-not (buffer-live-p first))
+      (should-not (file-exists-p file)))))
+
+(ert-deftest omacs-sched-edit-test-preset-validation ()
+  (omacs-sched-edit-test--with-store
+    (let* ((presets (expand-file-name "presets/" omacs-sched-directory))
+           (file (expand-file-name "night.org" presets)))
+      (make-directory presets t)
+      (omacs-sched-edit--visit file)
+      (insert ":PROPERTIES:\n:MODEL_TASK: bare\n:END:\n#+title: Night\n")
+      (let ((problem (should-error (omacs-sched-edit-test--key "C-c C-c") :type 'user-error)))
+        (should (string-match-p "MODEL_TASK" (cadr problem))))
+      (should-error (omacs-sched-edit-test--key "C-c C-s") :type 'user-error)
+      (should-not (file-exists-p file))
+      (goto-char (point-min))
+      (search-forward "bare")
+      (should (omacs-sched-edit--model-capf))
+      (replace-match "provider/night")
+      (omacs-sched-edit-test--key "C-c C-c")
+      (should returned)
+      (should (equal (plist-get (omacs-sched-store-read-preset "night") :roles)
+                     '(("task" . "provider/night")))))))
+
+(ert-deftest omacs-sched-edit-test-helper-only-changes-schedule ()
+  (omacs-sched-edit-test--with-store
+    (omacs-sched-edit-test--new "Task")
+    (insert ":SCHEDULE: example in prompt\n")
+    (goto-char (point-min))
+    (re-search-forward "^:SCHEDULE:.*$")
+    (replace-match ":schedule:\tmanual  \n:ZONE: America/New_York" t t)
+    (let ((before (buffer-string)))
+      ;; Toggle all five default weekdays off.  RET must not apply and q
+      ;; must leave the definition untouched.
+      (execute-kbd-macro (kbd "C-c C-s k k k 1 2 3 4 5 RET q"))
+      (should (equal (buffer-string) before))
+      (execute-kbd-macro (kbd "C-c C-s k k k 6 RET"))
+      (should
+       (equal (buffer-string)
+              (string-replace ":schedule:\tmanual  " ":schedule:\tcron 0 9 * * 1-6  " before))))))
+
+(ert-deftest omacs-sched-edit-test-preview-uses-task-zone ()
+  (let* ((now omacs-sched-edit-test--now)
+         (rule "cron 0 9 * * *")
+         (system-time-locale "C")
+         (ny (omacs-sched-edit--open-schedule rule "America/New_York" now))
+         (utc (omacs-sched-edit--open-schedule rule "UTC" now)))
+    (should (string-prefix-p "Next: Sun 2026-11-29 09:00"
+                             (car (omacs-sched-edit--preview ny now))))
+    (should (string-prefix-p "Next: Mon 2026-11-30 09:00"
+                             (car (omacs-sched-edit--preview utc now))))))
+
+(provide 'omacs-sched-edit-test)
+;;; omacs-sched-edit-test.el ends here

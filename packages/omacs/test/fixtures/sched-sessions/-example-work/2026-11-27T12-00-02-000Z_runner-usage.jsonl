@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"runner-usage","cwd":"/example/work","timestamp":"2026-11-27T12:00:02Z"}
+{"type":"message","id":"first","message":{"role":"assistant","provider":"fake","model":"runner-live","usage":{"totalTokens":17,"input":10,"output":2,"cacheRead":5,"cacheWrite":0,"cost":{"total":0.01234}}}}
+{"type":"model_usage","id":"helper","parentId":"first","purpose":"task-label","provider":"fake","model":"helper","usage":{"totalTokens":7,"input":4,"output":3,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.0005}}}
+{"type":"message","id":"last","parentId":"helper","message":{"role":"assistant","provider":"fake","model":"runner-live","usage":{"totalTokens":23,"input":11,"output":3,"cacheRead":8,"cacheWrite":1,"cost":{"total":0.002}}}}

@@ -28,6 +28,7 @@
 ;; `omacs-close-auxiliary'.  A display rule can place an auxiliary buffer
 ;; with the action `omacs-display-buffer-in-auxiliary-stack'.
 ;; `omacs-modeline-mode' enables the optional global status segment.
+;; `omacs-sched' opens the scheduled task list.
 
 ;;; Code:
 
@@ -165,6 +166,8 @@ omp outside Emacs that has only opened the conversation is not seen."
 Frames that may carry secrets and large frames are logged without payloads."
   :type 'boolean)
 
+(autoload 'omacs-sched "omacs-sched" "Show the scheduled task list." t)
+
 ;;;###autoload
 (autoload 'omacs-command-map "omacs" "Keymap for omacs commands." nil 'keymap)
 (defvar omacs-command-map
@@ -197,6 +200,7 @@ Frames that may carry secrets and large frames are logged without payloads."
                        ("h" "Session tree" omacs-tree)
                        ("g" "Sub-agents" omacs-agents)
                        ("o" "Todos" omacs-todos)
+                       ("s" "Scheduled tasks" omacs-sched)
                        ("." "Menu" omacs-menu)))
       (keymap-set map (car binding) (cons (cadr binding) (caddr binding))))
     map)

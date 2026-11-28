@@ -1,0 +1,20 @@
+* Summary
+Three commits since yesterday, see [[https://example.org/log][the log]].
+- item with ~code~ and *bold*
+1. numbered
+
+| a | b |
+|---+---|
+| 1 | 2 |
+
+#+begin_src sh
+,* not a heading
+,#+TITLE: not a keyword
+echo ok
+#+end_src
+
+#+begin_example
+[[elisp:(inert)]] and {{{inert}}} in a block
+#+end_example
+** Details
+A sentence that mentions #+TITLE: in the middle and a time 12:30.

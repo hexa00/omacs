@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"example-agent","cwd":"/example/work","timestamp":"2026-11-27T12:00:03Z"}
+{"type":"message","id":"agent-result","message":{"role":"assistant","provider":"fake","model":"task","usage":{"totalTokens":43,"input":22,"output":5,"cacheRead":12,"cacheWrite":4,"cost":{"total":0.0203}}}}

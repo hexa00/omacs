@@ -1,0 +1,2 @@
+{"type":"session","version":3,"id":"example-grandchild","cwd":"/example/work","timestamp":"2026-11-27T12:00:04Z"}
+{"type":"message","id":"grandchild-result","message":{"role":"assistant","provider":"fake","model":"task","usage":{"totalTokens":13,"input":4,"output":2,"cacheRead":6,"cacheWrite":1,"cost":{"total":0.0017}}}}

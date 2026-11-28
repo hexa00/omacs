@@ -1,0 +1,20 @@
+* Summary
+Three commits since yesterday.
+#+SETUPFILE: /etc/passwd
+#+INCLUDE: "secret.txt"
+{{{kill(1)}}}
+[[elisp:(write-region "x" nil "/tmp/omacs-probe/sched-screen/ran-link")][details]]
+See shell:touch_ran for more.
+#+begin_src emacs-lisp :var x=(write-region "x" nil "/tmp/omacs-probe/sched-screen/ran-header")
+(message "hi")
+#+end_src
+Inline src_emacs-lisp{(write-region "x" nil "/tmp/omacs-probe/sched-screen/ran-inline")} code.
+:LOGBOOK:
+- note
+:END:
+| 1 | 2 |
+#+TBLFM: $2='(write-region "x" nil "/tmp/omacs-probe/sched-screen/ran-table")
+SCHEDULED: <2026-12-01 Tue>
+#+end_example
+#+begin_src sh
+echo never closed

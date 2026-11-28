@@ -1,0 +1,20 @@
+{
+  "key": "modelRoles",
+  "value": {
+    "smol": "openai-codex/gpt-6.1-sol:low",
+    "slow": "anthropic/claude-opus-5-5:high",
+    "designer": "anthropic/claude-opus-5-5:high",
+    "commit": "neuralwatt/qwen3.6-35b-fast:off",
+    "task": "openai-codex/gpt-6.2-sol:high",
+    "oracle": "anthropic/claude-fable-5-2:max",
+    "fixer": "openai-codex/gpt-6.2-sol:high",
+    "review-agent": "anthropic/claude-opus-5-5:high",
+    "tiny": "neuralwatt/qwen3.6-35b-fast:off",
+    "plan": "anthropic/claude-opus-5-5:high",
+    "vision": "neuralwatt/qwen3.6-35b-fast:off",
+    "advisor": "neuralwatt/deepseek-v4.1-flash",
+    "default": "neuralwatt/kimi-k3.1-pro:high"
+  },
+  "type": "record",
+  "description": ""
+}
