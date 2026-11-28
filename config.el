@@ -83,16 +83,11 @@ DIRECTION is `left', `right', `above' or `below'."
   (setq mouse-fine-grained-tracking t)
   (apply drag args))
 
-;; Markdown reads like Org: markup hidden (`C-c l t m' shows it again), lists
-;; drawn with bullets, local images inline, and headings in Org's per-level
-;; outline colors.  TAB folds the heading at point, S-TAB cycles the buffer.
-(setq-default markdown-hide-markup t)
-(setq markdown-max-image-size '(800 . 600))
-(add-hook! 'markdown-mode-hook
-  (defun my/markdown-show-images-h ()
-    "Show inline images, unless this frame can't display them (a terminal)."
-    (when (display-images-p)
-      (markdown-display-inline-images))))
+;; Markdown buffers show the source as written (`#', `*', links, image
+;; syntax); the live preview (`C-c l p') shows the rendering.  Headings keep
+;; Org's per-level outline colors.  TAB folds the heading at point, S-TAB
+;; cycles the buffer.
+(setq-default markdown-hide-markup nil)
 (custom-set-faces!
   '(markdown-header-face-1 :inherit (outline-1 bold))
   '(markdown-header-face-2 :inherit (outline-2 bold))
