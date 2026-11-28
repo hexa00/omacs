@@ -18,7 +18,7 @@ The repository contains:
 
 ## Requirements
 
-- GNU Emacs 30.1 or newer, built with libxml2. A graphical build is needed forl
+- GNU Emacs 30.1 or newer, built with libxml2. A graphical build is needed for
   inline images; images are scaled through SVG when librsvg is available.
 - [`omp`](https://github.com/can1357/oh-my-pi) 19.1.0 or newer on `PATH`
   (or set `omacs-omp-program` to its absolute path in `local.el`).
@@ -26,6 +26,7 @@ The repository contains:
 - POSIX `sh`, used by `bin/setup`.
 - Optional: `pandoc` and an Emacs built `--with-xwidgets` for the live Markdown
   preview; without them `C-c l p` falls back to `markdown-preview`.
+- Optional: a systemd user manager, for scheduled tasks.
 
 ## Installation
 
@@ -64,6 +65,34 @@ git pull && bin/setup
 This syncs Doom to the pinned commit and rebuilds omacs when its source
 changed. Ordinary edits to the omacs source are picked up at the next Emacs
 start.
+
+### Scheduled tasks
+
+Optional. A separate headless Emacs runs `omp` tasks on a schedule from a
+systemd user service, also while your own Emacs is closed. `bin/setup` does
+not install the service.
+
+1. Run `M-x omacs-sched-install-service`. It creates the store and the state
+   directory, writes the unit `omacs-sched.service` and the daemon's init
+   file, and enables and starts the service.
+2. For tasks that run while you are logged out, enable lingering with
+   `loginctl enable-linger "$USER"`.
+3. Check with `~/.config/emacs/bin/doom doctor` or
+   `systemctl --user status omacs-sched`.
+
+An install made before the scheduler existed needs the update above and a
+restart of Emacs first.
+
+Tasks and their results are Org files in the store, a directory the install
+command creates. With this configuration it is `~/src/org/sched-tasks/`,
+set in `config.el`; for another directory, set `omacs-sched-directory` in
+`local.el` before you install the service.
+
+Run `M-x omacs-sched-install-service` again after changing one of the
+daemon's options, and `M-x omacs-sched-restart-daemon` after updating the
+sources: the daemon keeps the options and the code it started with. The
+options are listed in
+[`modules/tools/omacs/README.org`](modules/tools/omacs/README.org).
 
 ## Usage
 
