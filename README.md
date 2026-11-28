@@ -86,7 +86,9 @@ make test-windows  # graphical tests under xvfb-run
 make test-doom     # the module inside a sandboxed Doom
 ```
 
-`test-windows` and `test-doom` need `xvfb-run`.
+`test-windows` and `test-doom` need `xvfb-run`. `make test-live` and
+`make test-live-sched` run against this machine's Doom and real, paid `omp`;
+`make test` never calls them.
 
 ## License
 

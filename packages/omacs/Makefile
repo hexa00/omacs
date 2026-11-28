@@ -6,7 +6,7 @@ export OMACS_TEST_SELECTOR := $(SELECTOR)
 modules := $(sort $(wildcard omacs*.el))
 tests := $(sort $(wildcard test/omacs-*-test.el))
 
-.PHONY: test compile lint test-windows test-doom test-live matrix
+.PHONY: test compile lint test-windows test-doom test-live test-live-sched matrix
 
 # SELECTOR is an ERT test name regular expression; empty means all tests.
 test:
@@ -43,6 +43,9 @@ test-doom:
 
 test-live:
 	EMACS='$(EMACS)' python3 test/live/run.py
+
+test-live-sched:
+	EMACS='$(EMACS)' python3 test/live/sched.py
 
 matrix:
 	@status=0; $(MAKE) -k test compile || status=1; \
