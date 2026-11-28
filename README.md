@@ -69,7 +69,9 @@ start.
 
 `C-c j c` opens the project's conversation (or hides it when pressed inside
 it). `C-c j .` opens the menu; `C-c l` reaches the same command map inside
-omacs buffers. See [`modules/tools/omacs/README.org`](modules/tools/omacs/README.org)
+omacs buffers. `C-c j s` opens the scheduled task list for unattended `omp`
+runs; `M-x omacs-sched-install-service` installs the service that runs them.
+See [`modules/tools/omacs/README.org`](modules/tools/omacs/README.org)
 for all keys, session resume and layout options.
 
 ## Development

@@ -18,7 +18,8 @@ autoloads. Ordinary edits to linked source are also picked up on restart.
 
 The module requires Emacs 30.1 or newer with libxml2 and omp 19.1.0 or newer on
 =PATH=. Run =doom doctor= to check this and the availability of =git= and =diff=.
-The module doctor only runs =omp --version=; it does not start an agent.
+The doctor runs =omp --version= and checks the scheduler when available;
+it does not start an agent.
 On a first terminal install Doom asks whether to record the shell environment
 for desktop launches. =OMACS_SETUP_NO_ENV=1= and noninteractive installs skip
 the question. To record it later, run =doom sync --env= from a clean login
@@ -30,12 +31,13 @@ the doctor checks =PATH=, not that setting.
 window, or hides it when pressed inside. =C-c j C= puts the pair in the
 selected window. =C-c l= opens the same command map in omacs modes. Use
 =C-c j .= for the menu, =C-c j l= for changed files, =C-c j d= for review,
-=C-c j h= for the session tree, =C-c j o= for the todo editor, =C-c j RET=
-to answer a request, and =C-c j k= to interrupt. =A= in the menu lists the
-session's model and the model of every omp role (=default=, =smol=, =task=,
-the agent roles): =RET= chooses a model and thinking level, =t= the thinking
-level alone, =k= removes a role's configured model. Role changes are saved in
-omp's global =config.yml= and apply to every running omp.
+=C-c j h= for the session tree, =C-c j o= for the todo editor, =C-c j s= for
+scheduled tasks, =C-c j RET= to answer a request, and =C-c j k= to interrupt.
+=A= in the menu lists the session's model and the model of every omp role
+(=default=, =smol=, =task=, the agent roles): =RET= chooses a model and
+thinking level, =t= the thinking level alone, =k= removes a role's configured
+model. Role changes are saved in omp's global =config.yml= and apply to every
+running omp.
 
 Emacs resumes the Doom session it was left with: the files and windows, and
 the conversations in them, each with its history. This repository's
@@ -92,6 +94,90 @@ To enable them for every composer, put this in =local.el=:
           (lambda () (display-line-numbers-mode 1))
           90)
 #+end_src
+
+* Scheduled tasks
+A separate, headless Emacs daemon runs omp tasks on a schedule, even when
+your interactive Emacs is closed. Definitions and results are Org files;
+the task list shows what is due, running, and finished.
+
+** Setup
+Run =doom sync= once to pick up the scheduler's files and autoloads, then
+restart Emacs and run =M-x omacs-sched-install-service=. This creates the
+store and installs, enables, and starts the systemd user service. To keep
+it running while logged out, enable lingering with
+=loginctl enable-linger "$USER"=.
+
+Use =systemctl --user status omacs-sched= to check the service and
+=journalctl --user -u omacs-sched= to read its log. =doom doctor= also
+checks the service and its configuration. =systemctl --user stop= and
+=restart= first ask the daemon to stop its runs; they end =interrupted=
+with the text received so far.
+
+** Task list and view
+=C-c j s= opens the task list in the selected window.
+
+| Key      | Task list action |
+|----------+------------------|
+| =c=      | Create a task. |
+| =e=      | Edit the task at point. |
+| =RET=    | View the definition and its runs. |
+| =r=      | Run now, even if manual, disabled, or suspended. |
+| =k=      | Confirm and abort the run, or remove the queued task. |
+| =t=      | Enable or disable the task. |
+| =d=      | Confirm deletion of the definition and its runs on this host. |
+| =o=      | Open the newest finished run's conversation in omacs. |
+| =g=      | Read the store again. |
+| =s=      | Sort by the column at point. |
+| =n=, =p= | Move to the next or previous line. |
+| =?=      | Show the list keys. |
+| =q=      | Bury the list without affecting the scheduler. |
+
+The read-only view updates while a run is in progress.
+
+| Key           | Task view action |
+|---------------+------------------|
+| =TAB=, =S-TAB= | Fold with Org. |
+| =n=, =p=      | Move to the next or previous run. |
+| =e=           | Edit the definition. |
+| =r=, =k=      | Run now or abort the current run. |
+| =d=           | Confirm deletion of the task and return to the list. |
+| =C-c C-c=     | Ask before running a source block; refuse one with header arguments; otherwise do nothing. |
+| =o=           | Open the conversation of the run at point. |
+| =f=           | Visit the file of the run at point. |
+| =g=           | Refresh the view. |
+| =q=           | Return to the list. |
+
+In the editor, =C-c C-c= validates and saves, shows the next three slots,
+and returns to the list. =C-c C-k= abandons the edit; =C-c C-s= opens
+the schedule helper.
+
+** Options
+| Option                         | Default                      | Meaning |
+|--------------------------------+------------------------------+---------|
+| =omacs-sched-directory=        | =~/org/sched-tasks/=          | Store; this repository sets =~/src/org/sched-tasks/=. |
+| =omacs-sched-state-directory=  | =~/.local/state/omacs-sched/= | Sessions, heartbeat, and generated files for this host. |
+| =omacs-sched-host=             | System name before first dot | Host name in run files and =HOST=. |
+| =omacs-sched-omp-program=      | =nil=                        | omp executable; =nil= uses =omacs-omp-program= at service install. |
+| =omacs-sched-omp-extra-args=   | =nil=                        | Extra arguments from the allowlist in design section 9.1. |
+| =omacs-sched-max-parallel=     | =4=                          | Maximum simultaneous runs. |
+| =omacs-sched-late-limit=       | =300=                        | Seconds before an unhandled slot counts as missed. |
+| =omacs-sched-daily-budget=     | =10.00=                      | Recorded daily spend that blocks new scheduled runs on this host, in US dollars; =nil= disables it. |
+| =omacs-sched-suspend-after=    | =3=                          | Consecutive failed, timed-out, or over-budget scheduled runs before suspension; =nil= disables it. |
+| =omacs-sched-flush-interval=   | =0.25=                       | Seconds between appends to a live run file. |
+| =omacs-sched-keep-runs=        | =30=                         | Target number of finished runs to keep per task and host. |
+| =omacs-sched-instructions=     | Design section 9.4           | Text appended to the system prompt for every run. |
+| =omacs-sched-default-model=    | =nil=                        | Model offered for a new task; =nil= offers the last one used. |
+| =omacs-sched-default-approval= | =yolo=                       | Approval setting in a new task. |
+| =omacs-sched-default-max-time= | =30m=                        | Time limit in a new task. |
+| =omacs-sched-default-max-cost= | =1.00=                       | Cost limit in a new task. |
+
+After changing a daemon option (through =omacs-sched-instructions= in the
+table), run =M-x omacs-sched-install-service= again to apply it. The daemon
+loads the package's files when it starts: after an update of the package,
+=M-x omacs-sched-restart-daemon= makes it load them, and =doom doctor=
+reports a daemon that still runs older files. See
+[[file:../../../docs/scheduled-design.md][the scheduler design]] for file
+formats, schedules, and run behavior.
 
 * Configuration
 There are no =:tools omacs= flags. The module uses Doom's Emacs bindings

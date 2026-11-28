@@ -35,6 +35,7 @@
     :actions '(omacs-display-buffer-in-auxiliary-stack)
     :height 0.4 :select t :quit nil :ttl nil)
   (set-popup-rule! "^\\*omacs-\\(?:review\\|agent\\):" :ignore t)
+  (set-popup-rule! "^\\*omacs-sched" :ignore t)
   (add-hook '+popup-create-window-hook #'+omacs--popup-parameters-h)
   ;; Doom has no restore hook before its action loses the saved slot numbers.
   (after! omacs
@@ -81,6 +82,10 @@
 
 (after! omacs-menu
   (map! :map omacs-todos-mode-map :localleader "" #'omacs-command-map))
+
+(after! omacs-sched
+  (map! :map omacs-sched-mode-map :localleader "" #'omacs-command-map)
+  (map! :map omacs-sched-view-mode-map :localleader "" #'omacs-command-map))
 
 (when (modulep! :completion vertico)
   (after! marginalia

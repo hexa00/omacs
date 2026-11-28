@@ -51,6 +51,8 @@ run() {
     "$launcher" env -i HOME="$sandbox/home" USER="$user" LOGNAME="$user" \
         PATH="$sandbox/bin:$PATH" TERM=dumb LANG=C.UTF-8 \
         DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+        OMACS_DOOM_SCHED_TMPDIR="$sandbox/tmp" \
+        OMACS_DOOM_SYSTEMCTL_LOG="$sandbox/bin/systemctl.log" \
         XDG_CONFIG_HOME="$sandbox/home/.config" XDG_DATA_HOME="$sandbox/data" \
         XDG_CACHE_HOME="$sandbox/cache" XDG_STATE_HOME="$sandbox/state" \
         XDG_RUNTIME_DIR="$sandbox/runtime" \
@@ -68,7 +70,7 @@ doomdir=$sandbox/home/.config/doom
 localdir=$sandbox/local
 checkout=$sandbox/checkout
 repos=$localdir/straight/repos
-mkdir -p "$sandbox/home" "$sandbox/runtime" "$sandbox/bin" "$checkout" "$repos"
+mkdir -p "$sandbox/home" "$sandbox/runtime" "$sandbox/bin" "$sandbox/tmp" "$checkout" "$repos"
 chmod 700 "$sandbox/runtime"
 manifest=$sandbox/manifest
 git -C "$repo" ls-files --cached --others --exclude-standard --deduplicate -z >"$manifest"
@@ -94,6 +96,18 @@ fi
 exec "$(dirname -- "$0")/../checkout/packages/omacs/test/fake-omp" "$@"
 EOF
 chmod +x "$sandbox/bin/omp"
+
+# Never reach the real user manager, even if a test fails or doctor regresses.
+cat >"$sandbox/bin/systemctl" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >>"$OMACS_DOOM_SYSTEMCTL_LOG"
+case "$*" in
+    '--user is-active omacs-sched') exit 3 ;;
+    '--user daemon-reload'|'--user enable omacs-sched'|'--user start omacs-sched') exit 0 ;;
+    *) exit 97 ;;
+esac
+EOF
+chmod +x "$sandbox/bin/systemctl"
 
 # Straight rebuilds packages, autoloads, and the Doom profile from source here.
 # Only package repositories are shared as input, never through symlinks.
@@ -201,9 +215,15 @@ test_profile() {
               nil t)
         (omacs-doom-run-tests $wrap))") ||
         fail 'Emacs could not run the Doom ERT suite' "$daemon_log"
+    if [ "$wrap" = t ]; then
+        grep -E '^ *passed +[0-9]+/[0-9]+ +omacs-doom-([0-9]+-)?sched-' "$daemon_log"
+    fi
     case $result in
         '"Doom ERT: '*', 0 unexpected"') printf '%s\n' "$result" | tr -d '"' ;;
-        *) fail "Doom ERT suite failed: $result" "$daemon_log" ;;
+        *)
+            grep -A8 '^Test .* condition:$' "$daemon_log" >&2 || :
+            fail "Doom ERT suite failed: $result" "$daemon_log"
+            ;;
     esac
     state_file=$(run "$timeout" 10 "$emacsclient" -s "$socket" --eval \
         '(expand-file-name omacs-last-session-file)' | tr -d '"')
@@ -211,6 +231,45 @@ test_profile() {
         '(expand-file-name (doom-session-file))' | tr -d '"')
     stop_daemon
     forget_saved_state
+}
+
+test_sched_doctor() {
+    store=$sandbox/home/src/org/sched-tasks
+    doctor_log=$sandbox/doctor-sched.log
+    unit=$sandbox/home/.config/systemd/user/omacs-sched.service
+    [ ! -e "$store" ] && [ ! -e "$unit" ] ||
+        fail 'scheduler doctor did not start with an empty sandbox' "$sandbox/sync.log"
+    run "$timeout" 60 "$emacsdir/bin/doom" doctor >"$doctor_log" 2>&1 ||
+        fail 'doom doctor failed without a scheduler store' "$doctor_log"
+    # Check the classification as well as the text: Doom uses "- ", "! " and "x ".
+    findings='scheduled task|scheduler|omacs-sched|Daemon init|Store file is read by the Org agenda|Run directory has no task definition'
+    [ "$(grep -Eic "$findings" "$doctor_log")" = 1 ] &&
+        grep -Eq '^ *- Scheduled tasks are not set up; .*omacs-sched-install-service' "$doctor_log" ||
+        fail 'scheduler doctor did not print just one informational line' "$doctor_log"
+    printf 'passed doom-sched-doctor-empty: one informational line, no warning or error.\n'
+
+    mkdir -p "$store"
+    cat >"$store/doctor.org" <<'EOF'
+:PROPERTIES:
+:ID: c58aa552-0a4d-47b8-a52e-996de7af658f
+:SCHEDULE: manual
+:ENABLED: no
+:MODEL: fake/ok-org
+:DIRECTORY: ~/
+:MAX_TIME: 1m
+:MAX_COST: 0.25
+:END:
+#+title: Doctor test task
+
+* Prompt
+Write an Org report.
+EOF
+    run "$timeout" 60 "$emacsdir/bin/doom" doctor >"$doctor_log" 2>&1 ||
+        fail 'doom doctor failed with an unserved scheduler store' "$doctor_log"
+    grep -Eq '^ *! 1 scheduled task definition.*no running scheduler.*omacs-sched-install-service' "$doctor_log" ||
+        fail 'scheduler doctor did not warn about a definition without a service' "$doctor_log"
+    printf 'passed doom-sched-doctor-with-definition: one task, warning that the scheduler is not running.\n'
+    rm -rf -- "$store"
 }
 
 # omacs writes down the conversation that was shown last and re-opens it when
@@ -392,6 +451,9 @@ grep -Fq 'omacs: found omp ' "$sandbox/sync.log" ||
 if grep -Eq 'There (is|are) [0-9]+ errors?!' "$sandbox/sync.log"; then
     fail 'Doom doctor reported errors' "$sandbox/sync.log"
 fi
+
+printf 'Checking the scheduler in Doom doctor...\n'
+test_sched_doctor
 
 printf 'Starting Emacs with Doom word-wrap enabled...\n'
 test_profile t

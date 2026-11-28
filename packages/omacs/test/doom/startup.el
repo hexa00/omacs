@@ -3,6 +3,8 @@
 (require 'ert)
 (require 'cl-lib)
 
+(load (expand-file-name "sched.el" (file-name-directory load-file-name)) nil t)
+
 (defvar omacs-omp-program)
 (defvar omacs-layout)
 (defvar omacs-conversation-width)

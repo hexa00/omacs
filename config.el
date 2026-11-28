@@ -228,6 +228,9 @@ it has run this hook."
       "Show the workspace tab bar while `persp-mode' is on."
       (tab-bar-mode (if persp-mode 1 -1)))))
 
+;; Keep scheduled task definitions and results in the shared Org store.
+(setq omacs-sched-directory "~/src/org/sched-tasks/")
+
 (when (file-exists-p (expand-file-name "local.el" doom-user-dir))
   (load! "local.el"))
 

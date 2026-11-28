@@ -53,3 +53,15 @@
 
 (unless (or (display-graphic-p) (getenv "DISPLAY") (getenv "WAYLAND_DISPLAY"))
   (print! (item "Inline omacs images require a graphical Emacs frame.")))
+
+(when (locate-library "omacs-sched")
+  (condition-case err
+      (progn
+        (require 'omacs-sched)
+        (dolist (finding (omacs-sched-doctor))
+          (pcase finding
+            (`(ok . ,text) (success! "%s" text))
+            (`(info . ,text) (print! (item "%s" text)))
+            (`(warn . ,text) (warn! "%s" text))
+            (`(error . ,text) (error! "%s" text)))))
+    (error (warn! "Could not check the omacs scheduler: %s" (error-message-string err)))))
