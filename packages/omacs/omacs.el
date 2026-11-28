@@ -214,7 +214,7 @@ Frames that may carry secrets and large frames are logged without payloads."
   "Return non-nil if live BUFFER is a conversation view, not a code view."
   (and (buffer-live-p buffer)
        (memq (buffer-local-value 'omacs-buffer-kind buffer)
-             '(transcript composer form edit files tree agents btw todos))))
+             '(transcript composer form edit files tree agents btw todos models))))
 
 (defun omacs-get (object &rest keys)
   "Look up KEYS in nested OBJECT; return nil for a missing level.
@@ -874,5 +874,6 @@ Read only cached state, counting each waiting session once."
 (require 'omacs-composer)
 (require 'omacs-dialog)
 (require 'omacs-menu)
+(require 'omacs-models)
 
 ;;; omacs.el ends here

@@ -40,7 +40,8 @@
 
 (cl-defstruct omacs-agent
   "A child of one omacs session; view code should not mutate it."
-  id type status tool-count tokens cost activity call-id index description report buffer live-status)
+  id type status tool-count tokens cost model activity call-id index description report buffer
+  live-status)
 
 (cl-defstruct (omacs-agents--view (:constructor omacs-agents--make-view))
   child (offset 0) (turn 0) pending final-read refresh timer error)
@@ -136,6 +137,7 @@ The list contains `omacs-agent' records; do not mutate the records."
               (omacs-agent-tool-count child) (or (omacs-agent-tool-count child) (omacs-get item "toolCount"))
               (omacs-agent-tokens child) (or (omacs-agent-tokens child) (omacs-get item "tokens"))
               (omacs-agent-cost child) (or (omacs-agent-cost child) (omacs-get item "cost"))
+              (omacs-agent-model child) (or (omacs-agent-model child) (omacs-get item "resolvedModel"))
               (omacs-agent-activity child) (or (omacs-agent-activity child) (omacs-agents--activity item)))
         (unless (omacs-agent-status child)
           (let ((status (omacs-agents--status (omacs-get item "status"))))
@@ -162,6 +164,7 @@ The list contains `omacs-agent' records; do not mutate the records."
                 (omacs-agent-tokens child) (omacs-get job "tokens")
                 (omacs-agent-cost child) (omacs-get job "cost")))
         (setf (omacs-agent-status child) status
+              (omacs-agent-model child) (or (omacs-agent-model child) (omacs-get job "resolvedModel"))
               (omacs-agent-report child) (or (omacs-agent-report child) (omacs-get job "resultText")))
         (omacs-agents--changed session child)))))
 
@@ -187,7 +190,9 @@ The list contains `omacs-agent' records; do not mutate the records."
           (when progress
             (setf (omacs-agent-tool-count child) (omacs-get progress "toolCount")
                   (omacs-agent-tokens child) (omacs-get progress "tokens")
-                  (omacs-agent-cost child) (omacs-get progress "cost"))
+                  (omacs-agent-cost child) (omacs-get progress "cost")
+                  (omacs-agent-model child) (or (omacs-get progress "resolvedModel")
+                                                (omacs-agent-model child)))
             (when activity (setf (omacs-agent-activity child) activity))))
         (omacs-agents--changed session child)
         (when (and (eq previous 'running) (not (omacs-agents--running-p child)))
@@ -214,6 +219,7 @@ The list contains `omacs-agent' records; do not mutate the records."
                   (if-let* ((count (omacs-agent-tool-count child))) (number-to-string count) "—")
                   (if-let* ((tokens (omacs-agent-tokens child))) (number-to-string tokens) "—")
                   (if cost (format "$%.4f" cost) "—")
+                  (or (omacs-agent-model child) "—")
                   (or (omacs-agent-activity child) (omacs-agent-description child) "")))))
 
 (defun omacs-agents--redraw (session)
@@ -283,7 +289,8 @@ The list contains `omacs-agent' records; do not mutate the records."
   (setq-local omacs-buffer-kind 'agents)
   (setq tabulated-list-format
         [("ID" 14 t) ("Agent" 7 t) ("Status" 11 t) ("Tools" 5 nil :right-align t)
-         ("Tokens" 7 nil :right-align t) ("Cost" 8 nil :right-align t) ("Latest activity" 0 nil)]
+         ("Tokens" 7 nil :right-align t) ("Cost" 8 nil :right-align t) ("Model" 32 t)
+         ("Latest activity" 0 nil)]
         tabulated-list-padding 1
         tabulated-list-use-header-line nil)
   (tabulated-list-init-header))

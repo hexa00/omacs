@@ -18,7 +18,8 @@
 
 ;; `omacs-select-model', `omacs-cycle-model', `omacs-set-thinking', and
 ;; `omacs-cycle-thinking' change the running session's model and effort.
-;; `omacs-menu-read-model' shares the read-only model picker with resume.
+;; `omacs-menu-read-model' shares the read-only model picker with resume;
+;; `omacs-menu-model-picker' and `omacs-menu-read-thinking' serve the role list.
 ;; `omacs-slash-command' uses the live catalog.  `omacs-compact',
 ;; `omacs-export', `omacs-goal', `omacs-login', and `omacs-logout' manage the
 ;; running session.  `omacs-todos' opens the todo editor.
@@ -110,7 +111,7 @@ CATEGORY, ANNOTATION and GROUP are completion metadata; DEFAULT may be nil."
                          (when (omacs-get row "current") "Current")))
              " · "))))
 
-(defun omacs-menu--read-thinking (levels current)
+(defun omacs-menu-read-thinking (levels current)
   "Read a thinking level from LEVELS, marking CURRENT."
   (omacs-menu--complete
    "Thinking level: " 'omacs-thinking (append levels nil)
@@ -133,7 +134,7 @@ plist accepted by the set_model RPC command."
             (when role (list :role role))
             (when (and with-thinking (not (seq-empty-p levels)))
               (list :thinkingLevel
-                    (omacs-menu--read-thinking levels (omacs-get row "thinkingLevel")))))))
+                    (omacs-menu-read-thinking levels (omacs-get row "thinkingLevel")))))))
 
 (defun omacs-menu--read-model (data prompt with-thinking session)
   "Read model parameters from DATA, using PROMPT and WITH-THINKING.
@@ -178,17 +179,22 @@ When SESSION is non-nil, the candidates also offer direct model selection."
           ((not done) (user-error "The omacs session stopped before replying"))
           (t data))))
 
+(defun omacs-menu-model-picker (session)
+  "Return every row of SESSION's model picker in omp's order."
+  (let* ((data (omacs-menu--query session "get_model_picker"))
+         (count (length (omacs-get data "rows")))
+         (total (omacs-get data "total")))
+    ;; omp's default request is capped at 100 rows.
+    (if (and (numberp total) (> total count))
+        (omacs-menu--query session "get_model_picker" (list :limit total))
+      data)))
+
 (defun omacs-select-model (&optional with-thinking)
   "Choose a model for this session in omp's picker order.
 With prefix argument WITH-THINKING, also choose its thinking level."
   (interactive "P")
   (let* ((session (omacs-menu--session t))
-         (data (omacs-menu--query session "get_model_picker"))
-         (count (length (omacs-get data "rows")))
-         (total (omacs-get data "total")))
-    ;; omp's default request is capped at 100 rows.
-    (when (and (numberp total) (> total count))
-      (setq data (omacs-menu--query session "get_model_picker" (list :limit total))))
+         (data (omacs-menu-model-picker session)))
     (omacs-session-request session "set_model"
                            (omacs-menu--read-model data nil with-thinking session))))
 
@@ -204,7 +210,7 @@ With prefix argument WITH-THINKING, also choose its thinking level."
          (levels (omacs-session-thinking-levels session)))
     (when (seq-empty-p levels) (user-error "No thinking levels are available"))
     (omacs-session-request session "set_thinking_level"
-                           (list :level (omacs-menu--read-thinking
+                           (list :level (omacs-menu-read-thinking
                                          levels (omacs-session-thinking session))))))
 
 (defun omacs-cycle-thinking ()
@@ -851,6 +857,7 @@ from `omacs-command-map'; a menu-only entry specifies both explicitly."
   ("Files" omacs-changed-files omacs-visit-last-edit omacs-follow-mode omacs-review
    (omacs-resolve-conflict "R" "Resolve conflict")))
  (("Model" omacs-select-model (omacs-cycle-model "M" "Cycle model")
+   (omacs-models "A" "Models and roles")
    (omacs-set-thinking "E" "Set thinking") omacs-cycle-thinking omacs-toggle-thinking
    (omacs-toggle-fast-mode "1" "Fast mode"
                            :description (lambda () (omacs-menu--mode-label "Fast mode" #'omacs-session-fast-mode)))

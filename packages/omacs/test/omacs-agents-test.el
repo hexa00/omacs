@@ -134,7 +134,8 @@
                 (should (equal (omacs-agent-id (car children)) "TinyReply"))
                 (should (equal (cl-subseq row 0 5) ["TinyReply" "sonic" "completed" "0" "6864"]))
                 (should (equal (aref row 5) "$0.0138"))
-                (should (equal (aref row 6) "child-ok")))
+                (should (equal (aref row 6) "openai-codex/gpt-6.1-sol:low"))
+                (should (equal (aref row 7) "child-ok")))
               (omacs-session-resync session 'refresh)
               (should (omacs-test-wait-until (lambda () (not (omacs-session-sync session)))))
               ;; The running roster came back empty; the completed row remains.

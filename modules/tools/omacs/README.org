@@ -31,7 +31,11 @@ window, or hides it when pressed inside. =C-c j C= puts the pair in the
 selected window. =C-c l= opens the same command map in omacs modes. Use
 =C-c j .= for the menu, =C-c j l= for changed files, =C-c j d= for review,
 =C-c j h= for the session tree, =C-c j o= for the todo editor, =C-c j RET=
-to answer a request, and =C-c j k= to interrupt.
+to answer a request, and =C-c j k= to interrupt. =A= in the menu lists the
+session's model and the model of every omp role (=default=, =smol=, =task=,
+the agent roles): =RET= chooses a model and thinking level, =t= the thinking
+level alone, =k= removes a role's configured model. Role changes are saved in
+omp's global =config.yml= and apply to every running omp.
 
 Emacs resumes the Doom session it was left with: the files and windows, and
 the conversations in them, each with its history. This repository's

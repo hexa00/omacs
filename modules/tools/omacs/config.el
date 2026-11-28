@@ -28,7 +28,7 @@
         :select t :quit nil :ttl nil :modeline nil)))
   (setq omacs-conversation-display-function #'+omacs--display-conversation)
   ;; Auxiliary buffers stack below the code, beside the conversation.
-  (set-popup-rule! "^\\*omacs-\\(?:files\\|btw\\|agents\\|tree\\):"
+  (set-popup-rule! "^\\*omacs-\\(?:files\\|btw\\|agents\\|tree\\|models\\):"
     :actions '(omacs-display-buffer-in-auxiliary-stack)
     :height 0.3 :select t :quit t :ttl nil)
   (set-popup-rule! "^\\*omacs-\\(?:form\\|edit\\|todos\\):"
@@ -72,6 +72,9 @@
 (after! omacs-agents
   (map! :map omacs-agents-mode-map :localleader "" #'omacs-command-map)
   (map! :map omacs-btw-mode-map :localleader "" #'omacs-command-map))
+
+(after! omacs-models
+  (map! :map omacs-models-mode-map :localleader "" #'omacs-command-map))
 
 (after! omacs-sessions
   (map! :map omacs-tree-mode-map :localleader "" #'omacs-command-map))
