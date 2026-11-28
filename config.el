@@ -116,6 +116,15 @@ DIRECTION is `left', `right', `above' or `below'."
         "C-+" #'xwidget-webkit-zoom-in
         "C--" #'xwidget-webkit-zoom-out))
 
+;; `pixel-scroll-precision-mode' (the smooth-scroll module) binds <next>,
+;; <prior> and the wheel in a minor-mode map, ahead of the page scrolling of
+;; `xwidget-webkit-mode-map', and its commands cannot scroll a web page.  An
+;; empty map takes its place in WebKit buffers.
+(defun my/xwidget-webkit-keep-page-keys ()
+  (setf (alist-get 'pixel-scroll-precision-mode minor-mode-overriding-map-alist)
+        (make-sparse-keymap)))
+(add-hook 'xwidget-webkit-mode-hook #'my/xwidget-webkit-keep-page-keys)
+
 ;; Emacs resumes the Doom session it was left with: the files and windows, and
 ;; the omacs conversations in them.  This is "Reload last session"
 ;; (`doom/quickload-session', `C-c q l') without its question.  An Emacs that
