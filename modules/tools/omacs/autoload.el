@@ -50,26 +50,35 @@
       (buffer-local-value 'omacs-buffer-session buffer))))
 
 ;;;###autoload
-(defun +omacs--restore-popup-pairs-a (restore)
-  "Restore saved omacs pairs together, and let RESTORE handle other popups."
+(defun +omacs--restore-popups-a (restore)
+  "Restore saved omacs popups to their places; RESTORE handles other popups."
   ;; Doom's window-state converter does not promote slot/vslot from the saved
   ;; window parameters to its action alist.  Restoring both views into slot 0
-  ;; would replace one.  The pair's normal show action also restores its size.
-  (let (pairs handled)
+  ;; would replace one, and Doom knows no side for an auxiliary window.  The
+  ;; normal show actions also restore the sizes.
+  (let (pairs auxiliary handled)
     (dolist (entry +popup--last)
-      (when-let* ((session (+omacs--saved-popup-kind entry 'transcript))
-                  (composer
-                   (cl-find-if (lambda (saved)
-                                 (eq (+omacs--saved-popup-kind saved 'composer) session))
-                               +popup--last))
-                  (side (alist-get 'window-side (alist-get 'parameters (cdr entry)))))
-        (push (cons session side) pairs)
-        (push entry handled)
-        (push composer handled)))
-    (if (not pairs)
+      (let ((side (alist-get 'window-side (alist-get 'parameters (cdr entry)))))
+        (if (eq side 'omacs-auxiliary)
+            (progn
+              (push entry handled)
+              (when (buffer-live-p (car entry))
+                (push (car entry) auxiliary)))
+          (when-let* ((session (+omacs--saved-popup-kind entry 'transcript))
+                      (composer
+                       (cl-find-if (lambda (saved)
+                                     (eq (+omacs--saved-popup-kind saved 'composer) session))
+                                   +popup--last))
+                      (layout side))
+            (push (cons session layout) pairs)
+            (push entry handled)
+            (push composer handled)))))
+    (if (not handled)
         (funcall restore)
       (setq +popup--last (cl-remove-if (lambda (entry) (memq entry handled)) +popup--last))
       (when +popup--last (funcall restore))
+      (dolist (buffer (nreverse auxiliary))
+        (omacs-display-auxiliary buffer))
       (dolist (pair (nreverse pairs))
         (select-window (cdr (omacs-show-conversation (car pair) (cdr pair)))))
       t)))

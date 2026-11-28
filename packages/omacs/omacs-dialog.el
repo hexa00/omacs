@@ -497,8 +497,8 @@ Within a session the oldest comes first."
 Give it the cursor when the user is in the conversation that asks.
 Elsewhere show it and say how to reach it: output never takes the cursor
 out of a code window.  Leave the request to its card while the user is in
-another popup of omacs, whose window the form could take, and while the
-form of another question is on screen: forms come one at a time."
+another popup of omacs, and while the form of another question is on
+screen: forms come one at a time."
   (when (omacs-dialog--open-p request)
     (let* ((session (omacs-dialog-request-session request))
            (selected (window-buffer (selected-window)))

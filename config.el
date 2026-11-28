@@ -38,12 +38,20 @@ DIRECTION is `left', `right', `above' or `below'."
   (interactive)
   (my/window--select 'below))
 
-;; In the leader map these win over the `C-c' arrow keys of Markdown and Org.
+;; With Shift the arrow keys move the buffer instead: it trades places with the
+;; buffer in that direction and the cursor goes with it.  Popups are skipped, so
+;; no buffer lands in one.  In the leader map these keys win over the `C-c'
+;; arrow keys of Markdown and Org; the Markdown table commands on
+;; `C-c S-<arrow>' (insert or delete a row or column) stay in its Tables menu.
 (map! :leader
-      :desc "Window to the left"  "<left>"  #'my/window-left
-      :desc "Window to the right" "<right>" #'my/window-right
-      :desc "Window above"        "<up>"    #'my/window-up
-      :desc "Window below"        "<down>"  #'my/window-down)
+      :desc "Window to the left"       "<left>"    #'my/window-left
+      :desc "Window to the right"      "<right>"   #'my/window-right
+      :desc "Window above"             "<up>"      #'my/window-up
+      :desc "Window below"             "<down>"    #'my/window-down
+      :desc "Move buffer to the left"  "S-<left>"  #'windmove-swap-states-left
+      :desc "Move buffer to the right" "S-<right>" #'windmove-swap-states-right
+      :desc "Move buffer up"           "S-<up>"    #'windmove-swap-states-up
+      :desc "Move buffer down"         "S-<down>"  #'windmove-swap-states-down)
 
 ;; Dividers between side-by-side windows are 6 pixels wide, Emacs's default,
 ;; instead of Doom's 1, so the mouse finds them.  Dividers under windows stay
@@ -92,6 +100,16 @@ DIRECTION is `left', `right', `above' or `below'."
   '(markdown-header-face-4 :inherit (outline-4 bold))
   '(markdown-header-face-5 :inherit (outline-5 bold))
   '(markdown-header-face-6 :inherit (outline-6 bold)))
+;; `C-c l p' toggles a live Pandoc preview in a WebKit pane on the right,
+;; redrawn from the unsaved buffer as you type and in the colors of the current
+;; theme, which it follows when the theme changes; `q' in the pane closes it.
+;; Needs an Emacs built `--with-xwidgets' and `pandoc'; otherwise it falls
+;; back to `markdown-preview'.  See markdown-preview.el.
+(load! "markdown-preview")
+(after! markdown-mode
+  (map! :map markdown-mode-map
+        :localleader
+        :desc "Toggle live Markdown preview" "p" #'my/markdown-toggle-preview))
 
 ;; Emacs resumes the Doom session it was left with: the files and windows, and
 ;; the omacs conversations in them.  This is "Reload last session"

@@ -25,7 +25,8 @@
 ;; `omacs-toggle' and `omacs-here' open the conversation.  Other modules
 ;; use `omacs-show-conversation', `omacs-hide-conversation',
 ;; `omacs-conversation-windows', `omacs-display-auxiliary' and
-;; `omacs-close-auxiliary'.
+;; `omacs-close-auxiliary'.  A display rule can place an auxiliary buffer
+;; with the action `omacs-display-buffer-in-auxiliary-stack'.
 ;; `omacs-modeline-mode' enables the optional global status segment.
 
 ;;; Code:
@@ -408,12 +409,17 @@ Either window may be nil.  FRAME defaults to the selected frame."
 (add-hook 'window-buffer-change-functions #'omacs--clear-unused-pair-parameters)
 
 (defun omacs-popup-window-parameters-h ()
-  "Set omacs' window parameters on a newly opened conversation popup.
+  "Set omacs' window parameters on a newly opened popup.
 Use on Doom's `+popup-create-window-hook', which selects the popup
 and runs also when Doom restores it."
   (let ((window (selected-window)))
-    (when (omacs--view-kind window)
-      (omacs--set-pair-parameters window))))
+    (cond
+     ((omacs--view-kind window)
+      (omacs--set-pair-parameters window))
+     ;; Doom hides the mode line after it has recorded the height to
+     ;; preserve, and a height that no longer matches is not preserved.
+     ((eq (window-parameter window 'window-side) 'omacs-auxiliary)
+      (window-preserve-size window nil t)))))
 
 (defun omacs--restore-window (window state)
   "Give WINDOW back to the buffer and positions recorded in STATE."
@@ -704,16 +710,98 @@ With LAYOUT use that layout; otherwise keep an intact pair or use
   (let ((session (or omacs-buffer-session (omacs-ensure-session))))
     (select-window (cdr (omacs-show-conversation session 'here)))))
 
+(defun omacs--free-window-p (window)
+  "Return non-nil if WINDOW holds a live window that is free for code.
+A side window is not free, nor is a window that shows a conversation view."
+  (if (window-live-p window)
+      (not (or (window-parameter window 'window-side)
+               (omacs-conversation-buffer-p (window-buffer window))))
+    (let ((child (window-child window))
+          free)
+      (while (and child (not free))
+        (setq free (omacs--free-window-p child)
+              child (window-next-sibling child)))
+      free)))
+
+(defun omacs--free-area ()
+  "Return the smallest window that holds every free window of the frame.
+Return the root window of the selected frame if none of its windows is free."
+  (let ((area (frame-root-window))
+        only)
+    (while (let ((child (window-child area))
+                 (count 0))
+             (while child
+               (when (omacs--free-window-p child)
+                 (setq only child
+                       count (1+ count)))
+               (setq child (window-next-sibling child)))
+             (= count 1))
+      (setq area only))
+    area))
+
+(defun omacs--split-for-auxiliary (head height)
+  "Return a new window on top of the auxiliary stack whose top is HEAD.
+The window above the stack gives the new window HEIGHT lines, and at most
+half of its own.  The first window of a stack, with HEAD nil, takes the
+bottom of the free area.  Return nil if `window-min-height' lines cannot
+be had."
+  (let* ((above (if head
+                    (and (window-combined-p head) (window-prev-sibling head))
+                  (omacs--free-area)))
+         (half (if above (/ (window-total-height above) 2) 0))
+         (lines (if height (min height half) half))
+         ;; Doom redirects the split of a popup, and Emacs the split of a
+         ;; frame's root window beside side windows.
+         (ignore-window-parameters t)
+         (window-combination-resize nil)
+         ;; A parent of its own keeps the stack with the area above it.
+         (window-combination-limit (not head)))
+    (when (>= lines window-min-height)
+      (split-window-no-error above (- lines) 'below))))
+
+(defun omacs-display-buffer-in-auxiliary-stack (buffer alist)
+  "Display BUFFER on top of the selected frame's auxiliary stack.
+This is a `display-buffer' action function.  The stack is at the bottom of
+the area that side windows and conversations leave free, which is the
+bottom right of the frame in the `left' layout.  A number as the
+`window-height' in ALIST is the height of the new window.  It never takes
+more than half of the area above the stack.  When that area is too small
+to split, BUFFER takes the place of the buffer in the top stack window.
+
+A stack window is a sibling of the area above it, so closing it returns
+its lines to that area.  Its `window-side' parameter is `omacs-auxiliary'.
+Emacs then treats it as a side window: it does not show other buffers
+in it, and it keeps the windows above the stack in one combination.  The
+stack is not one of the four side window groups, because `delete-window'
+fails in a group whose windows all preserve their height."
+  (let* ((size (alist-get 'window-height alist))
+         (height (cond ((integerp size) size)
+                       ((floatp size)
+                        (round (* size (window-total-height (frame-root-window)))))))
+         (head (window-with-parameter 'window-side 'omacs-auxiliary))
+         (new (omacs--split-for-auxiliary head height))
+         (window (or new head)))
+    (when new
+      (set-window-parameter new 'window-side 'omacs-auxiliary)
+      (add-to-list 'window-persistent-parameters '(window-side . writable)))
+    (when window
+      ;; The window has its height; `display-buffer' would take the lines
+      ;; that are missing from every window around it.
+      (window--display-buffer buffer window (if new 'window 'reuse)
+                              `((window-height) (preserve-size nil . t)
+                                (dedicated . side) ,@alist)))))
+
 (defun omacs-display-auxiliary (buffer &optional no-select)
-  "Display and select auxiliary BUFFER in a small bottom popup.
+  "Display and select auxiliary BUFFER on top of the auxiliary stack.
 With NO-SELECT, leave the cursor in the window that has it."
   (let* ((origin (selected-window))
          (kind (buffer-local-value 'omacs-buffer-kind buffer))
          (height (if (memq kind '(form edit)) 0.4 0.3))
          (window (display-buffer
                   buffer
-                  `((display-buffer-reuse-window omacs--display-new-side display-buffer-no-window)
-                    (allow-no-window . t) (side . bottom) (window-height . ,height)))))
+                  `((display-buffer-reuse-window omacs-display-buffer-in-auxiliary-stack
+                                                 display-buffer-no-window)
+                    (allow-no-window . t) (window-height . ,height)))))
     (when (window-live-p window)
       (cond
        ((not no-select) (select-window window))

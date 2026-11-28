@@ -27,15 +27,18 @@
         :actions '(+omacs--place-conversation-popup)
         :select t :quit nil :ttl nil :modeline nil)))
   (setq omacs-conversation-display-function #'+omacs--display-conversation)
+  ;; Auxiliary buffers stack below the code, beside the conversation.
   (set-popup-rule! "^\\*omacs-\\(?:files\\|btw\\|agents\\|tree\\):"
-    :side 'bottom :vslot -5 :height 0.3 :select t :quit t :ttl nil)
+    :actions '(omacs-display-buffer-in-auxiliary-stack)
+    :height 0.3 :select t :quit t :ttl nil)
   (set-popup-rule! "^\\*omacs-\\(?:form\\|edit\\|todos\\):"
-    :side 'bottom :vslot -5 :height 0.4 :select t :quit nil :ttl nil)
+    :actions '(omacs-display-buffer-in-auxiliary-stack)
+    :height 0.4 :select t :quit nil :ttl nil)
   (set-popup-rule! "^\\*omacs-\\(?:review\\|agent\\):" :ignore t)
   (add-hook '+popup-create-window-hook #'+omacs--popup-parameters-h)
   ;; Doom has no restore hook before its action loses the saved slot numbers.
   (after! omacs
-    (advice-add #'+popup/restore :around #'+omacs--restore-popup-pairs-a)))
+    (advice-add #'+popup/restore :around #'+omacs--restore-popups-a)))
 
 (after! omacs
   (map! :map omacs-transcript-mode-map :localleader "" #'omacs-command-map)
