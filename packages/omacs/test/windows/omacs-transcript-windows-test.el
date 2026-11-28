@@ -148,6 +148,42 @@
           ;; The glyph occupies raster height, not one row of chip text.
           (should (>= height (cdr size))))))))
 
+(ert-deftest omacs-transcript-window-prescales-inline-png-until-it-fits-naturally ()
+  (skip-unless (and (image-type-available-p 'png) (image-type-available-p 'svg)))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (omacs-transcript-mode)
+      (let* ((window (selected-window))
+             (other (split-window window 30 'right))
+             (block (make-hash-table :test #'equal)))
+        (puthash "mimeType" "image/png" block)
+        ;; A solid 600x400 PNG.
+        (puthash "data"
+                 (concat "iVBORw0KGgoAAAANSUhEUgAAAlgAAAGQAQAAAABaTiM1AAAANElEQVR42u3BAQ0AAADCoPdPbQ8H"
+                         "FAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjwZ2wAABTwrGEAAAAABJRU5ErkJggg==")
+                 block)
+        (set-window-buffer window (current-buffer))
+        (let ((inhibit-read-only t))
+          (omacs-transcript-insert-image block))
+        (goto-char (point-min))
+        (redisplay t)
+        (pcase-let ((`(,frame ,width ,height) (omacs-transcript--image-window-area))
+                    (image (get-text-property (point-min) 'display)))
+          (should (eq (car-safe image) 'image))
+          (should (eq (image-property image :type) 'svg))
+          (let ((size (image-size image t frame)))
+            (should (< 0 (car size) 600))
+            (should (<= (car size) width))
+            (should (<= (cdr size) height))
+            (should (<= (abs (- (cdr size) (* (car size) (/ 2.0 3)))) 1))))
+        (delete-window other)
+        (redisplay t)
+        (let ((image (get-text-property (point-min) 'display)))
+          (should (eq (car-safe image) 'image))
+          (should (eq (image-property image :type) 'png))
+          (should (equal (image-size image t) '(600 . 400))))))))
+
 (ert-deftest omacs-transcript-window-task-patch-opens-in-code-window ()
   ;; TaskToolDetails.results[].patchPath is from omp's tui/src/tools/task.ts.
   (let* ((patch (make-temp-file "omacs-isolated-" nil ".patch"

@@ -318,6 +318,28 @@
                   (should (= (window-point other) (point-max)))))
             (kill-buffer code)))))))
 
+(ert-deftest omacs-transcript-test-refit-waits-for-window-edge-to-rest ()
+  (save-window-excursion
+    (with-temp-buffer
+      (omacs-transcript-mode)
+      (set-window-buffer (selected-window) (current-buffer))
+      (let* ((width (omacs-transcript--text-width))
+             (left (make-string (1+ width) ?x))
+             (inhibit-read-only t))
+        (dolist (track-mouse '(dragging nil))
+          (erase-buffer)
+          (setq omacs-transcript--row-width (+ (length left) omacs-transcript--right-gutter))
+          (insert (omacs-transcript-align-row left ""))
+          (let ((end (1- (point-max))))
+            (should-not (get-text-property end 'display))
+            (omacs-transcript--visibility (selected-frame))
+            (when (eq track-mouse 'dragging)
+              (should-not (get-text-property end 'display))
+              (should (omacs-test-wait-until
+                       (lambda () (equal (get-text-property end 'display) "…")))))
+            (should (equal (get-text-property end 'display) "…"))
+            (should (= omacs-transcript--row-width (omacs-transcript--text-width)))))))))
+
 (ert-deftest omacs-transcript-test-prepending-history-keeps-the-viewed-text ()
   (save-window-excursion
     (with-temp-buffer

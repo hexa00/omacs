@@ -109,6 +109,9 @@ PREFIX is displayed before each line, without modifying the source text."
 (cl-defstruct (omacs-transcript--footer (:constructor omacs-transcript--make-footer))
   key priority order (length 0))
 
+(defconst omacs-transcript--refit-delay 0.2
+  "Seconds a dragged window edge must rest before rows and images are refitted.")
+
 (defvar-local omacs-transcript--nodes nil)
 (defvar-local omacs-transcript--cards nil)
 (defvar-local omacs-transcript--footers nil)
@@ -119,6 +122,7 @@ PREFIX is displayed before each line, without modifying the source text."
 (defvar-local omacs-transcript--interval nil)
 (defvar omacs-transcript--flushing nil
   "Buffers whose queued operations are being drawn.")
+(defvar-local omacs-transcript--refit-timer nil)
 (defvar-local omacs-transcript--row-width nil)
 (defvar-local omacs-transcript--image-area nil)
 (defvar omacs-transcript--output-end nil)
@@ -137,6 +141,12 @@ PREFIX is displayed before each line, without modifying the source text."
   (when omacs-transcript--timer
     (cancel-timer omacs-transcript--timer)
     (setq omacs-transcript--timer nil)))
+
+(defun omacs-transcript--cancel-refit ()
+  "Cancel the pending refit for the current buffer."
+  (when omacs-transcript--refit-timer
+    (cancel-timer omacs-transcript--refit-timer)
+    (setq omacs-transcript--refit-timer nil)))
 
 (defun omacs-transcript--schedule (&optional _window)
   "Schedule the pending flush at the current visibility's cadence."
@@ -1334,7 +1344,9 @@ character is shown before optional header fields in a narrow window.")
   (add-hook 'post-command-hook #'omacs-transcript--following nil t)
   (add-hook 'window-buffer-change-functions #'omacs-transcript--schedule nil t)
   (add-hook 'kill-buffer-hook #'omacs-transcript--cancel-timer nil t)
-  (add-hook 'change-major-mode-hook #'omacs-transcript--cancel-timer nil t))
+  (add-hook 'change-major-mode-hook #'omacs-transcript--cancel-timer nil t)
+  (add-hook 'kill-buffer-hook #'omacs-transcript--cancel-refit nil t)
+  (add-hook 'change-major-mode-hook #'omacs-transcript--cancel-refit nil t))
 
 (defun omacs-transcript--id (kind)
   "Return a fresh buffer-local element ID for KIND."
@@ -1360,7 +1372,7 @@ character is shown before optional header fields in a narrow window.")
   "Raster formats that can be displayed from data without external references.")
 
 (cl-defstruct (omacs-transcript--image (:constructor omacs-transcript--make-image))
-  type data decoded)
+  type data size)
 
 (defun omacs-transcript--base64-size (data)
   "Return the decoded length of inline DATA without decoding it."
@@ -1384,25 +1396,43 @@ character is shown before optional header fields in a narrow window.")
     (when frame (list frame width height))))
 
 (defun omacs-transcript--image-display (source area)
-  "Return a validated raster display spec for SOURCE bounded by AREA."
-  (pcase-let ((`(,frame ,width ,height) area))
-    (when (and area (omacs-transcript--image-data source)
-               (image-type-available-p (omacs-transcript--image-type source)))
+  "Return a display spec fitting SOURCE within AREA.
+Measure the natural pixel size only on the first display."
+  (pcase-let ((`(,frame ,width ,height) area)
+              (type (omacs-transcript--image-type source))
+              (data (omacs-transcript--image-data source)))
+    (when (and area data (image-type-available-p type))
       (condition-case nil
-          (let* ((data (omacs-transcript--image-data source))
-                 (bytes (if (omacs-transcript--image-decoded source) data
-                          (base64-decode-string data)))
-                 (image (create-image bytes (omacs-transcript--image-type source) t
-                                      :scale 1 :max-width width :max-height height))
-                 (size (and image (image-size image t frame))))
-            (setf (omacs-transcript--image-data source) bytes
-                  (omacs-transcript--image-decoded source) t)
-            (when (and size (<= (car size) width) (<= (cdr size) height))
-              image))
+          (let* (bytes raster
+                 (size (or (omacs-transcript--image-size source)
+                           (setf (omacs-transcript--image-size source)
+                                 (progn
+                                   (setq bytes (base64-decode-string data)
+                                         raster (create-image bytes type t :scale 1))
+                                   (unwind-protect
+                                       (image-size raster t frame)
+                                     (when raster (image-flush raster t)))))))
+                 (scale (min 1 (/ (float width) (car size)) (/ (float height) (cdr size)))))
+            (cond
+             ((= scale 1)
+              (or raster (create-image (base64-decode-string data) type t :scale 1)))
+             ((and (memq type '(png jpeg)) (image-type-available-p 'svg))
+              (let ((w (max 1 (floor (* (car size) scale))))
+                    (h (max 1 (floor (* (cdr size) scale)))))
+                ;; `omacs-transcript--base64-size' checks that DATA is safe in XML attributes.
+                (create-image
+                 (format (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                                 " xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"%d\" height=\"%d\">"
+                                 "<image width=\"%d\" height=\"%d\" preserveAspectRatio=\"none\""
+                                 " xlink:href=\"data:%s;base64,%s\"/></svg>")
+                         w h w h (car (rassq type omacs-transcript--image-types)) data)
+                 'svg t :scale 1)))
+             (t (create-image (or bytes (base64-decode-string data)) type t
+                              :scale 1 :max-width width :max-height height))))
         (error (setf (omacs-transcript--image-data source) nil))))))
 
 (defun omacs-transcript--refit-images ()
-  "Update the displayed image sizes when the graphical window bounds change."
+  "Fit inline images to the current graphical window bounds."
   (let ((area (omacs-transcript--image-window-area)))
     (unless (equal area omacs-transcript--image-area)
       (setq omacs-transcript--image-area area)
@@ -1415,8 +1445,9 @@ character is shown before optional header fields in a narrow window.")
             (setq pos next)))))))
 
 (defun omacs-transcript-insert-image (block)
-  "Insert image BLOCK on its own line, using an inert chip without a picture.
-Only inline base64 bytes are shown.  Never resolve URLs or blob references."
+  "Insert image BLOCK on its own line, sized to fit the transcript.
+Show an inert chip if the image cannot be displayed.  Only inline base64
+data is shown; never resolve URLs or blob references."
   (let* ((mime (omacs-get block "mimeType"))
          (data (omacs-get block "data"))
          (size (omacs-transcript--base64-size data))
@@ -2418,13 +2449,32 @@ Return the ID of the first queued element."
         (setq omacs-transcript--clock (run-at-time 1 1 #'omacs-transcript--tick (current-buffer))))
     (omacs-transcript--stop-clock)))
 
+(defun omacs-transcript--refit ()
+  "Refit the current transcript's rows and images."
+  (omacs-transcript--refit-rows)
+  (omacs-transcript--refit-images))
+
+(defun omacs-transcript--refit-after-drag (buffer)
+  "Run the pending refit in BUFFER if it is still live."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq omacs-transcript--refit-timer nil)
+      (omacs-transcript--refit))))
+
 (defun omacs-transcript--visibility (frame)
-  "Refit rows in FRAME and update clocks for shown transcripts."
+  "Refit rows and images in FRAME and update clocks for shown transcripts.
+During a window-edge drag, refit only after the edge rests for
+`omacs-transcript--refit-delay' seconds.  A refit visits every row and
+image, and an image at a new size is decoded again."
   (dolist (buffer (delete-dups (mapcar #'window-buffer (window-list frame 'nomini))))
     (with-current-buffer buffer
       (when (derived-mode-p 'omacs-transcript-mode)
-        (omacs-transcript--refit-rows)
-        (omacs-transcript--refit-images))))
+        (omacs-transcript--cancel-refit)
+        (if (eq track-mouse 'dragging)
+            (setq omacs-transcript--refit-timer
+                  (run-with-timer omacs-transcript--refit-delay nil
+                                  #'omacs-transcript--refit-after-drag buffer))
+          (omacs-transcript--refit)))))
   (dolist (buffer omacs-transcript--views)
     (when (buffer-live-p buffer)
       (with-current-buffer buffer

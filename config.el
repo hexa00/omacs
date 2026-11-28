@@ -45,6 +45,36 @@ DIRECTION is `left', `right', `above' or `below'."
       :desc "Window above"        "<up>"    #'my/window-up
       :desc "Window below"        "<down>"  #'my/window-down)
 
+;; Dividers between side-by-side windows are 6 pixels wide, Emacs's default,
+;; instead of Doom's 1, so the mouse finds them.  Dividers under windows stay
+;; 1 pixel high.
+(setq window-divider-default-right-width 6)
+
+;; Emacs reports a mouse movement only when the mouse leaves the glyph under
+;; it.  In a buffer that solaire-mode gives its own background, as Doom does
+;; for popups and the omacs composer and transcript, the rest of each line is
+;; one glyph that reaches the edge of the window; so is a terminal's.  A
+;; divider dragged over such a line moved once, then stayed put until the
+;; mouse left the line or the button was released.  While a divider or mode
+;; line is dragged, every pixel counts, as when Emacs drags a rectangle.
+(defvar my/drag-line--tracking nil
+  "The value of `mouse-fine-grained-tracking' before the current line drag.")
+
+(defun my/drag-line--done-h ()
+  "Restore `mouse-fine-grained-tracking' once no line is dragged."
+  (unless (eq track-mouse 'dragging)
+    (setq mouse-fine-grained-tracking my/drag-line--tracking)
+    (remove-hook 'post-command-hook #'my/drag-line--done-h)))
+
+(defadvice! my/drag-line-track-pixels-a (drag &rest args)
+  "Report each pixel of mouse motion while DRAG moves a window edge."
+  :around #'mouse-drag-line
+  (unless (memq #'my/drag-line--done-h (default-value 'post-command-hook))
+    (setq my/drag-line--tracking mouse-fine-grained-tracking)
+    (add-hook 'post-command-hook #'my/drag-line--done-h))
+  (setq mouse-fine-grained-tracking t)
+  (apply drag args))
+
 ;; Markdown reads like Org: markup hidden (`C-c l t m' shows it again), lists
 ;; drawn with bullets, local images inline, and headings in Org's per-level
 ;; outline colors.  TAB folds the heading at point, S-TAB cycles the buffer.
