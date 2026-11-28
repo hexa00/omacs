@@ -1,0 +1,6 @@
+# A descendant keeps both output pipes open after the main child exits.
+@orphan 1.6
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Text before the failure."}}
+@stderr Model error: 0123456789 café 0123456789 café 0123456789 café 0123456789 café 0123456789 café 0123456789 café 0123456789 café 0123456789 café 0123456789 café 0123456789 café
+@stderr This second line does not belong in ERROR.
+@exit 1

@@ -1,0 +1,84 @@
+# Source: docs/scheduled-evidence/probe/sched-omp-modes/SIGINT.jsonl
+# omp 19.1.1
+# SIGINT at about 4.9909 s (elapsed minus actionToExit in SIGINT.summary.json).
+# The trap cannot replay the frames omp printed after SIGINT; they are omitted.
+1.741514	{"type":"session","version":3,"id":"01a22068-6d7e-7686-a5ed-5f733d3d00b8","timestamp":"2026-11-28T04:27:24.414Z","cwd":"/tmp/omacs-research/sched-omp-modes/ws-SIGINT"}
+0.101810	{"type":"advisor_cost_changed"}
+0.148682	{"type":"agent_start"}
+0.016684	{"type":"turn_start"}
+0.005215	{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"Use the bash tool immediately, synchronously, to execute exactly `/bin/sh -c 'echo $$ > sleeper.pid; exec /bin/sleep 60'`. Do not use background mode. Use a tool timeout of 90 seconds. After it returns, reply DONE."}],"attribution":"user","timestamp":1795840045596}}
+0.000300	{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Use the bash tool immediately, synchronously, to execute exactly `/bin/sh -c 'echo $$ > sleeper.pid; exec /bin/sleep 60'`. Do not use background mode. Use a tool timeout of 90 seconds. After it returns, reply DONE."}],"attribution":"user","timestamp":1795840045596}}
+1.586895	{"type":"message_start","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_6b7fbfef04ea4aab9a69e36c047fc148|fc_02ee615696648bab016b0a582f246487d29e4d094766f85b37","name":"bash","arguments":{}}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1795840045668,"credentialId":1}}
+0.000280	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":0}}
+0.000753	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"{\""}}
+0.000347	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"command"}}
+0.000243	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000261	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\"/"}}
+0.000222	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"bin"}}
+0.230823	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"/sh"}}
+0.000307	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" -"}}
+0.000292	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"c"}}
+0.000218	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" '"}}
+0.000189	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"echo"}}
+0.000193	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" $$"}}
+0.000222	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" >"}}
+0.000264	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" sleeper"}}
+0.000291	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":".pid"}}
+0.000210	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":";"}}
+0.000214	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" exec"}}
+0.000212	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" /"}}
+0.000226	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"bin"}}
+0.000200	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"/s"}}
+0.000180	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"leep"}}
+0.000208	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":" "}}
+0.137094	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"60"}}
+0.000358	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"'"}}
+0.000263	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\",\""}}
+0.000262	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"timeout"}}
+0.000273	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000266	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"90"}}
+0.000320	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":",\""}}
+0.019256	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"cwd"}}
+0.042021	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000534	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\"/"}}
+0.335106	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"tmp"}}
+0.000498	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"/"}}
+0.000440	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"om"}}
+0.000259	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"acs"}}
+0.000379	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"-re"}}
+0.000241	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"search"}}
+0.000188	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"/s"}}
+0.000240	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"ched"}}
+0.000201	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"-"}}
+0.000200	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"omp"}}
+0.000166	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"-m"}}
+0.000158	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"odes"}}
+0.000154	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"/ws"}}
+0.000154	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"-S"}}
+0.000150	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"IG"}}
+0.000150	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"INT"}}
+0.062008	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\",\""}}
+0.000227	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"pty"}}
+0.000234	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000234	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"false"}}
+0.073490	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":",\""}}
+0.000204	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"async"}}
+0.000154	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000148	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"false"}}
+0.022216	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":",\""}}
+0.266767	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"notify"}}
+0.000352	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000246	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"null"}}
+0.000198	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":",\""}}
+0.000220	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"name"}}
+0.000201	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000181	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"null"}}
+0.000201	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":",\""}}
+0.000221	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"ready"}}
+0.000190	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":"}}
+0.000242	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"null"}}
+0.000164	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"}"}}
+0.051152	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":0,"toolCall":{"type":"toolCall","id":"call_6b7fbfef04ea4aab9a69e36c047fc148|fc_02ee615696648bab016b0a582f246487d29e4d094766f85b37","name":"bash","arguments":{"command":"/bin/sh -c 'echo $$ > sleeper.pid; exec /bin/sleep 60'","timeout":90,"cwd":"/tmp/omacs-research/sched-omp-modes/ws-SIGINT","pty":false,"async":false,"notify":null,"name":null,"ready":null}}}}
+0.012055	{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_6b7fbfef04ea4aab9a69e36c047fc148|fc_02ee615696648bab016b0a582f246487d29e4d094766f85b37","name":"bash","arguments":{"command":"/bin/sh -c 'echo $$ > sleeper.pid; exec /bin/sleep 60'","timeout":90,"cwd":"/tmp/omacs-research/sched-omp-modes/ws-SIGINT","pty":false,"async":false,"notify":null,"name":null,"ready":null}}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":3910,"output":81,"cacheRead":0,"cacheWrite":0,"totalTokens":3991,"cost":{"input":0.007819999999999999,"output":0.0008100000000000001,"cacheRead":0,"cacheWrite":0,"total":0.008629999999999999},"premiumRequests":0},"stopReason":"toolUse","timestamp":1795840045668,"credentialId":1,"responseId":"resp_02ee615696648bab016b0a582e189887d2b8345906c7ae39ed","serviceTier":"default","duration":2844.9876480000003,"ttft":1585.9140049999999,"completedAt":1795840048518}}
+0.010579	{"type":"tool_execution_start","toolCallId":"call_6b7fbfef04ea4aab9a69e36c047fc148|fc_02ee615696648bab016b0a582f246487d29e4d094766f85b37","toolName":"bash","args":{"command":"/bin/sh -c 'echo $$ > sleeper.pid; exec /bin/sleep 60'","timeout":90,"cwd":"/tmp/omacs-research/sched-omp-modes/ws-SIGINT","pty":false,"async":false}}
+@hang

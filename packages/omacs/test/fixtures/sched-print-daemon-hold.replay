@@ -1,0 +1,3 @@
+# Keep a live answer on disk until the daemon interrupts this run.
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Partial answer for daemon recovery.\n"}}
+@hang

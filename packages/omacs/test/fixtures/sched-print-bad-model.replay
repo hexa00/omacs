@@ -1,0 +1,6 @@
+# Source: docs/scheduled-evidence/research/sched-omp-modes/outputs/bad-model.stderr
+# omp 19.1.1
+@stderr Model "openai-codex/nonexistent-sched-xyz789" not found
+@stderr
+@stderr Run `omp models find <pattern>` to search, or `omp models` to list all.
+@exit 1

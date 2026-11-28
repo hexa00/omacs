@@ -1,0 +1,5 @@
+# An extension notice is not an error even if omp stops without an answer.
+@stderr [magic-context] ai-tokenizer is unavailable; using a fallback.
+0	{"type":"message_end","message":{"role":"assistant","stopReason":"toolUse","content":[]}}
+0	{"type":"agent_end","isTerminal":true}
+@exit 0

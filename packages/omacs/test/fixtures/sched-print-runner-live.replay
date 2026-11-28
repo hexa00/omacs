@@ -1,0 +1,16 @@
+# A live answer with an earlier note, a tool call, and different authoritative text.
+0	{"type":"session","id":"runner-usage"}
+0	plain omp diagnostic, not a frame
+0	{"invalid JSON
+0	{"type":"new_extension_event","value":"ignored"}
+0	{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"private reasoning"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Checking the repo."}}
+@sleep 0.16
+0	{"type":"message_end","message":{"role":"assistant","provider":"fake","model":"runner-live","stopReason":"toolUse","content":[{"type":"text","text":"Checking the repo.\nNot part of the trail."},{"type":"thinking","thinking":"private reasoning"}],"usage":{"totalTokens":17,"input":10,"output":2,"cacheRead":5,"cacheWrite":0,"cost":{"total":0.01234}}}}
+0	{"type":"tool_execution_start","toolName":"bash","args":{"command":"printf café\nprintf not-in-trail"}}
+0	{"type":"tool_execution_end","isError":false,"result":{"content":[{"type":"text","text":"Tool \"bash\" requires approval but no interactive UI available."}]}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"* Draft\nCafé"}}
+@sleep 0.24
+0	{"type":"message_end","message":{"role":"assistant","provider":"fake","model":"runner-live","stopReason":"stop","content":[{"type":"text","text":"* Result\nCafé is ready."}],"usage":{"totalTokens":23,"input":11,"output":3,"cacheRead":8,"cacheWrite":1,"cost":{"total":0.002}}}}
+0	{"type":"agent_end","isTerminal":true,"messages":[{"role":"assistant","usage":{"totalTokens":23,"cost":{"total":0.002}}}]}
+@exit 0

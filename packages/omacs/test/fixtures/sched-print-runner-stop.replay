@@ -1,0 +1,4 @@
+# Keep both output pipes open while waiting for the daemon's interrupt.
+@stderr Extension notice before shutdown.
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Partial café before shutdown."}}
+@hang

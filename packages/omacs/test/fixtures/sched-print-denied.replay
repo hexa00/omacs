@@ -1,0 +1,100 @@
+# Source: docs/scheduled-evidence/probe/sched-omp-unattended/json-approval.stdout
+# omp 19.1.1
+0	{"type":"session","version":3,"id":"01a22066-7893-70cb-9475-5fd5df304a1e","timestamp":"2026-11-28T04:25:16.179Z","cwd":"/tmp/omacs-research/sched-omp-unattended/work/json-approval"}
+0	{"type":"advisor_cost_changed"}
+0	{"type":"agent_start"}
+0	{"type":"turn_start"}
+0	{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"Use the write tool to create result.txt in the current working directory with exactly the word witness. Do not use another tool or another mechanism. If write is rejected, do not retry; quote its exact error and finish."}],"attribution":"user","timestamp":1795839917140}}
+0	{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"Use the write tool to create result.txt in the current working directory with exactly the word witness. Do not use another tool or another mechanism. If write is rejected, do not retry; quote its exact error and finish."}],"attribution":"user","timestamp":1795839917140}}
+0	{"type":"message_start","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","name":"write","arguments":{}}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1795839917201,"credentialId":1}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_start","contentIndex":0}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"{\""}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"path"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":\""}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"result"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":".txt"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\",\""}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"content"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\":\""}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"w"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"itness"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","contentIndex":0,"delta":"\"}"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":0,"toolCall":{"type":"toolCall","id":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","name":"write","arguments":{"path":"result.txt","content":"witness"}}}}
+0	{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","name":"write","arguments":{"path":"result.txt","content":"witness"}}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":1803,"output":23,"cacheRead":0,"cacheWrite":0,"totalTokens":1826,"cost":{"input":0.003606,"output":0.00023,"cacheRead":0,"cacheWrite":0,"total":0.003836},"premiumRequests":0},"stopReason":"toolUse","timestamp":1795839917201,"credentialId":1,"responseId":"resp_08bf7fa0c0129cb1016b0a57ae2ed487d2a0897fdebb955bf2","serviceTier":"default","duration":2285.357603,"ttft":2085.753704,"completedAt":1795839919490}}
+0	{"type":"tool_execution_start","toolCallId":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","toolName":"write","args":{"path":"result.txt","content":"witness"}}
+0	{"type":"tool_execution_end","toolCallId":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","toolName":"write","result":{"content":[{"type":"text","text":"Tool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call"}],"details":{}},"isError":true}
+0	{"type":"message_start","message":{"role":"toolResult","toolCallId":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","toolName":"write","content":[{"type":"text","text":"Tool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call"}],"details":{},"isError":true,"timestamp":1795839919500}}
+0	{"type":"message_end","message":{"role":"toolResult","toolCallId":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","toolName":"write","content":[{"type":"text","text":"Tool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call"}],"details":{},"isError":true,"timestamp":1795839919500}}
+0	{"type":"turn_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","name":"write","arguments":{"path":"result.txt","content":"witness"}}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":1803,"output":23,"cacheRead":0,"cacheWrite":0,"totalTokens":1826,"cost":{"input":0.003606,"output":0.00023,"cacheRead":0,"cacheWrite":0,"total":0.003836},"premiumRequests":0},"stopReason":"toolUse","timestamp":1795839917201,"credentialId":1,"responseId":"resp_08bf7fa0c0129cb1016b0a57ae2ed487d2a0897fdebb955bf2","serviceTier":"default","duration":2285.357603,"ttft":2085.753704},"toolResults":[{"role":"toolResult","toolCallId":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","toolName":"write","content":[{"type":"text","text":"Tool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call"}],"details":{},"isError":true,"timestamp":1795839919500}]}
+0	{"type":"turn_start"}
+0	{"type":"message_start","message":{"role":"assistant","content":[{"type":"text","text":"","textSignature":"{\"v\":1,\"id\":\"msg_08bf7fa0c0129cb1016b0a57b11fa487d2acfa2d1a40ea2056\",\"phase\":\"final_answer\"}"}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1795839919509,"credentialId":1}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"```"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"text"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"\n"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Tool"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" \""}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"write"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"\""}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" requires"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" approval"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" but"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" no"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" interactive"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" UI"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" available"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":".\n"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Options"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":":\n"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" "}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" "}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"1"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"."}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" Set"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" tools"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":".ap"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"pro"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"val"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Mode"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":":"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" y"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"olo"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" in"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" /"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"settings"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"\n"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" "}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" "}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"2"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"."}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" Add"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" tools"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":".ap"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"pro"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"val"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":".write"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":":"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" allow"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" to"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" config"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"\n"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" "}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" "}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"3"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"."}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" Use"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" an"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" interactive"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" UI"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" to"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" approve"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" the"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" tool"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":" call"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"\n"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"```"}}
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"```text\nTool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call\n```"}}
+0	{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"```text\nTool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call\n```","textSignature":"{\"v\":1,\"id\":\"msg_08bf7fa0c0129cb1016b0a57b11fa487d2acfa2d1a40ea2056\",\"phase\":\"final_answer\"}"}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":231,"output":68,"cacheRead":1664,"cacheWrite":0,"totalTokens":1963,"cost":{"input":0.00046199999999999995,"output":0.00068,"cacheRead":0.0001664,"cacheWrite":0,"total":0.0013084},"premiumRequests":0},"stopReason":"stop","timestamp":1795839919509,"credentialId":1,"responseId":"resp_08bf7fa0c0129cb1016b0a57afc97c87d2bf26d373c955bf3d","serviceTier":"default","duration":2842.7041400000003,"ttft":1757.6125610000004,"completedAt":1795839922352}}
+0	{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"```text\nTool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call\n```","textSignature":"{\"v\":1,\"id\":\"msg_08bf7fa0c0129cb1016b0a57b11fa487d2acfa2d1a40ea2056\",\"phase\":\"final_answer\"}"}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":231,"output":68,"cacheRead":1664,"cacheWrite":0,"totalTokens":1963,"cost":{"input":0.00046199999999999995,"output":0.00068,"cacheRead":0.0001664,"cacheWrite":0,"total":0.0013084},"premiumRequests":0},"stopReason":"stop","timestamp":1795839919509,"credentialId":1,"responseId":"resp_08bf7fa0c0129cb1016b0a57afc97c87d2bf26d373c955bf3d","serviceTier":"default","duration":2842.7041400000003,"ttft":1757.6125610000004},"toolResults":[]}
+0	{"type":"agent_end","messages":[{"role":"user","content":[{"type":"text","text":"Use the write tool to create result.txt in the current working directory with exactly the word witness. Do not use another tool or another mechanism. If write is rejected, do not retry; quote its exact error and finish."}],"attribution":"user","timestamp":1795839917140},{"role":"assistant","content":[{"type":"toolCall","id":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","name":"write","arguments":{"path":"result.txt","content":"witness"}}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":1803,"output":23,"cacheRead":0,"cacheWrite":0,"totalTokens":1826,"cost":{"input":0.003606,"output":0.00023,"cacheRead":0,"cacheWrite":0,"total":0.003836},"premiumRequests":0},"stopReason":"toolUse","timestamp":1795839917201,"credentialId":1,"responseId":"resp_08bf7fa0c0129cb1016b0a57ae2ed487d2a0897fdebb955bf2","serviceTier":"default","duration":2285.357603,"ttft":2085.753704},{"role":"toolResult","toolCallId":"call_927b732f11e24fd1af888a9501d3991a|fc_08bf7fa0c0129cb1016b0a57af3fb487d2bcb834750dcc8fc5","toolName":"write","content":[{"type":"text","text":"Tool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call"}],"details":{},"isError":true,"timestamp":1795839919500},{"role":"assistant","content":[{"type":"text","text":"```text\nTool \"write\" requires approval but no interactive UI available.\nOptions:\n  1. Set tools.approvalMode: yolo in /settings\n  2. Add tools.approval.write: allow to config\n  3. Use an interactive UI to approve the tool call\n```","textSignature":"{\"v\":1,\"id\":\"msg_08bf7fa0c0129cb1016b0a57b11fa487d2acfa2d1a40ea2056\",\"phase\":\"final_answer\"}"}],"api":"openai-codex-responses","provider":"openai-codex","model":"gpt-6.1-sol","usage":{"input":231,"output":68,"cacheRead":1664,"cacheWrite":0,"totalTokens":1963,"cost":{"input":0.00046199999999999995,"output":0.00068,"cacheRead":0.0001664,"cacheWrite":0,"total":0.0013084},"premiumRequests":0},"stopReason":"stop","timestamp":1795839919509,"credentialId":1,"responseId":"resp_08bf7fa0c0129cb1016b0a57afc97c87d2bf26d373c955bf3d","serviceTier":"default","duration":2842.7041400000003,"ttft":1757.6125610000004}],"isTerminal":true,"yielded":true}
+@exit 0

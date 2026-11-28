@@ -1,6 +1,29 @@
 #!/bin/sh
 # Copyright (C) 2026  Antoine Tremblay
 # SPDX-License-Identifier: GPL-3.0-or-later
+#
+# With -p, replay fixtures/sched-print-NAME.replay beside this script.
+# OMACS_FAKE_PRINT selects NAME, otherwise the last --model fake/NAME[:LEVEL].
+# Read stdin to EOF before replay; OMACS_FAKE_PRINT_LOG appends argv<TAB>ARG
+# lines and the input between prompt-begin and prompt-end lines.
+# SIGINT and SIGTERM exit 130 and 143. Start with SIGINT unmasked and not
+# ignored: a POSIX shell cannot trap a signal ignored when it starts.
+#
+# Fixture lines:
+#   # comment
+#   SECONDS<TAB>JSON   wait SECONDS times OMACS_FAKE_PRINT_SCALE (default 0)
+#                      before printing the JSON line unchanged
+#   @sleep SECONDS     wait regardless of scale
+#   @stderr TEXT       print TEXT to stderr (omit TEXT for an empty line)
+#   @orphan SECONDS    leave a child holding the output pipes open
+#   @ignore-int        ignore SIGINT from this line on
+#   @hang              wait until signaled
+#   @exit STATUS       exit status at EOF (default 0)
+#
+# Convert a timed capture, then add source/version comments and any directives:
+# jq -r '[.t, (.frame | tojson)] | join("\t")' capture.jsonl |
+#     LC_ALL=C awk -F '\t' '{printf "%.6f\t%s\n", $1 - prev, $2; prev=$1}' >fixture.replay
+
 set -eu
 
 if [ "${1-}" = --version ]; then
@@ -34,6 +57,136 @@ if [ "${1-}" = config ]; then
 fi
 
 dir=$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)
+
+print_exit() {
+    case $print_sleeper in
+        starting)
+            print_pending_exit=$1
+            return
+            ;;
+        '') ;;
+        *)
+            # The sleep may not have exec'd and restored its signal handlers.
+            kill -KILL "$print_sleeper" 2>/dev/null || :
+            wait "$print_sleeper" 2>/dev/null || :
+            ;;
+    esac
+    exit "$1"
+}
+
+print_sleep() {
+    # A trap interrupts wait immediately. Defer exit until we have the PID.
+    print_sleeper=starting
+    sleep "$1" </dev/null >/dev/null 2>&1 &
+    print_sleeper=$!
+    if [ -n "$print_pending_exit" ]; then
+        print_exit "$print_pending_exit"
+    fi
+    wait "$print_sleeper"
+    print_sleeper=
+}
+
+print_read_input() {
+    if [ -n "${OMACS_FAKE_PRINT_LOG-}" ]; then
+        # Keep trailing newlines through command substitution.
+        prompt=$(cat && printf '.')
+        prompt=${prompt%.}
+        newline='
+'
+        {
+            printf 'argv\t%s\n' "$@"
+            printf 'prompt-begin\n%s' "$prompt"
+            case $prompt in
+                ''|*"$newline") ;;
+                *) printf '\n' ;;
+            esac
+            printf 'prompt-end\n'
+        } >>"$OMACS_FAKE_PRINT_LOG"
+    else
+        cat >/dev/null
+    fi
+}
+
+print_replay() {
+    print_sleeper=
+    print_pending_exit=
+    trap 'print_exit 130' INT
+    trap 'print_exit 143' TERM
+
+    print_read_input "$@"
+    scenario=${OMACS_FAKE_PRINT-}
+    if [ -z "${OMACS_FAKE_PRINT+x}" ]; then
+        model=
+        model_next=
+        for arg do
+            if [ -n "$model_next" ]; then
+                model=$arg
+                model_next=
+            fi
+            if [ "$arg" = --model ]; then
+                model_next=1
+            fi
+        done
+        case $model in
+            fake/*)
+                scenario=${model#fake/}
+                scenario=${scenario%%:*}
+                ;;
+        esac
+    fi
+    fixture=$dir/fixtures/sched-print-$scenario.replay
+    case $scenario in
+        ''|*/*) fixture= ;;
+    esac
+    if [ ! -r "$fixture" ]; then
+        printf 'fake-omp: no print fixture %s\n' "$scenario" >&2
+        exit 2
+    fi
+
+    scale=${OMACS_FAKE_PRINT_SCALE:-0}
+    tab=$(printf '\t')
+    status=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            \#*|'') ;;
+            '@sleep '*) print_sleep "${line#@sleep }" ;;
+            '@stderr') printf '\n' >&2 ;;
+            '@stderr '*) printf '%s\n' "${line#@stderr }" >&2 ;;
+            '@orphan '*) sleep "${line#@orphan }" & ;;
+            '@ignore-int') trap '' INT ;;
+            '@hang')
+                while :; do
+                    print_sleep 3600
+                done
+                ;;
+            '@exit '*) status=${line#@exit } ;;
+            *"$tab"*)
+                case $scale in
+                    0) ;;
+                    1) print_sleep "${line%%"$tab"*}" ;;
+                    *)
+                        delay=$(LC_ALL=C awk -v seconds="${line%%"$tab"*}" -v scale="$scale" \
+                            'BEGIN {printf "%.9f", seconds * scale}')
+                        print_sleep "$delay"
+                        ;;
+                esac
+                printf '%s\n' "${line#*"$tab"}"
+                ;;
+            *)
+                printf 'fake-omp: invalid line in %s: %s\n' "$fixture" "$line" >&2
+                exit 2
+                ;;
+        esac
+    done <"$fixture"
+    exit "$status"
+}
+
+for arg do
+    if [ "$arg" = -p ]; then
+        print_replay "$@"
+    fi
+done
+
 # -Q batch replay neither reads nor writes an init directory.  Give it an
 # unusable path outside HOME so even SIGKILL or a failed exec leaves no files.
 OMACS_FAKE_RUN=1

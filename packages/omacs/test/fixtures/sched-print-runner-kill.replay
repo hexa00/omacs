@@ -1,0 +1,4 @@
+# Ignore the group interrupt. The daemon must escalate to SIGKILL.
+@ignore-int
+0	{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Partial café before the interrupt."}}
+@hang
