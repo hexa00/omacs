@@ -21,7 +21,7 @@
       (set-popup-rule! (apply-partially #'+omacs--conversation-rule-p side "^\\*omacs-transcript:")
         :side side :slot 0 :vslot (if bottom 20 0)
         :actions '(+omacs--place-conversation-popup) :height (and bottom 18)
-        :select nil :quit nil :ttl nil :modeline nil)
+        :select nil :quit nil :ttl nil :modeline t)
       (set-popup-rule! (apply-partially #'+omacs--conversation-rule-p side "^\\*omacs-composer:")
         :side side :slot (if bottom 0 1) :vslot (if bottom 19 0)
         :actions '(+omacs--place-conversation-popup)
