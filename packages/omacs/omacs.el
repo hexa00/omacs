@@ -74,7 +74,7 @@
 (defcustom omacs-save-before-send 'ask
   "Whether to offer to save modified project buffers before sending."
   :type '(choice (const ask) (const nil)))
-(defcustom omacs-show-thinking nil
+(defcustom omacs-show-thinking t
   "Whether to show thinking blocks unfolded.
 `omacs-toggle-thinking' flips this for the running Emacs, in every
 transcript.  The value set here is the state Emacs starts with."
