@@ -118,7 +118,7 @@
 (defconst omacs-markdown--url
   (concat omacs-markdown--url-prefix (rx (+ (not (any " \t\n\r<>\"'`"))))))
 (defconst omacs-markdown--line-number
-  (rx ":" (group (in "1-9") (* digit)) symbol-end))
+  (rx (or ":" "#L") (group (in "1-9") (* digit)) symbol-end))
 (defconst omacs-markdown--table-separator-cell (rx (* blank) (? ":") (+ "-") (? ":") (* blank)))
 
 (defvar-keymap omacs-markdown--button-map
@@ -177,7 +177,7 @@ DIRECTORY defaults to the current buffer's `default-directory'."
 
 (defun omacs-markdown--target-with-line (beg end target directory)
   "Link BEG through END when TARGET is a file reference below DIRECTORY."
-  (when (string-match (rx bos (group (+ (not (any ":\n")))) ":"
+  (when (string-match (rx bos (group (+ (not (any ":\n")))) (or ":" "#L")
                           (group (in "1-9") (* digit)) eos)
                       target)
     (let ((path (match-string 1 target))
@@ -325,7 +325,7 @@ Keep balanced parentheses and brackets."
 (defun omacs-markdown--inline (beg end directory)
   "Decorate inline markup between BEG and END, resolving paths in DIRECTORY."
   (goto-char beg)
-  (when (re-search-forward (rx (any "`[:*_")) end t)
+  (when (re-search-forward (rx (or (any "`[:*_") "#L")) end t)
     (omacs-markdown--code-spans beg end directory)
     (omacs-markdown--markdown-links beg end directory)
     (omacs-markdown--bare-links beg end directory)

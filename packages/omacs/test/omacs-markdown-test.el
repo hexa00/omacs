@@ -98,8 +98,10 @@
          (file (expand-file-name "src/file.el" project))
          (spaced (expand-file-name "has spaces.el" project))
          (text (concat "`src/file.el:19` and `has spaces.el:3` plus [see](src/file.el:9)\n"
+                       (format "[`review finding`](src/file.el#L7) [absolute](%s#L11)\n" file)
+                       "src/file.el#L13\n[outside](../outside.el#L1) [symlink](escape.el#L5)\n"
                        "missing.el:2 ../outside.el:1 escape.el:5 src/file.el:0\n"
-                       "(https://example.org/Paren_(ok)). [label](https://example.net/q \"title\")\n"
+                       "(https://example.org/Paren_(ok)). [label](https://example.net/q#L19 \"title\")\n"
                        "<https://example.com> [unsafe](javascript:alert(1)) [local](src/file.el)")))
     (unwind-protect
         (progn
@@ -116,6 +118,9 @@
                 (dolist (example `(("src/file.el:19" ,file 19)
                                    ("has spaces.el:3" ,spaced 3)
                                    ("[see]" ,file 9)
+                                   ("[`review finding`]" ,file 7)
+                                   ("[absolute]" ,file 11)
+                                   ("src/file.el#L13" ,file 13)
                                    ("[local]" ,file nil)))
                   (let* ((pos (omacs-markdown-test--find (car example)))
                          (button (button-at pos)))
@@ -125,12 +130,13 @@
                     (button-activate button)
                     (should (equal visited (cdr example)))))))
             (dolist (nonlink '("missing.el:2" "../outside.el:1" "escape.el:5"
+                                "[outside]" "[symlink]"
                                 "src/file.el:0" "[unsafe]" "javascript:alert(1)"))
               (should-not (button-at (omacs-markdown-test--find nonlink))))
             (let* (opened
                    (browse-url-browser-function (lambda (url &rest _) (setq opened url))))
               (dolist (example '(("https://example.org" . "https://example.org/Paren_(ok)")
-                                 ("[label]" . "https://example.net/q")
+                                 ("[label]" . "https://example.net/q#L19")
                                  ("https://example.com" . "https://example.com")))
                 (let ((button (button-at (omacs-markdown-test--find (car example)))))
                   (should button)
