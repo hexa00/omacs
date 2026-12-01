@@ -107,12 +107,17 @@
                 (let* ((chrome (- (window-total-width window) (window-text-width window)))
                        (code (split-window window (+ 67 chrome) 'right)))
                   (let ((header (format-mode-line header-line-format nil window buffer)))
-                    (should (string-match-p "… · ctx 23% · \\$0.42 · ● working .* · 1 queued · ⚠ 1 request" header))
+                    (should (string-match-p "… · ctx 23% · ● working .* · 1 queued · ⚠ 1 request" header))
+                    (should-not (string-search "$0.42" header))
                     (should (<= (string-width header) (window-text-width window))))
                   (delete-window code))
                 (setf (omacs-session-name session) "100% title")
                 (let ((header (format-mode-line header-line-format nil window buffer)))
-                  (should (string-match-p "100% title · model%2" header))
+                  (should (string-search
+                           (format "100%% title · %s · model%%2"
+                                   (directory-file-name
+                                    (abbreviate-file-name (omacs-session-cwd session))))
+                           header))
                   (should (string-search "mc: 9.5K (3%) · idle" header))))
             (with-current-buffer buffer
               (remove-hook 'kill-buffer-query-functions #'omacs-transcript--confirm-kill t))
