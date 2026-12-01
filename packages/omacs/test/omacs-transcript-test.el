@@ -863,6 +863,43 @@ deltas there, and those deltas still follow."
       (omacs-copy)
       (should (equal (car kill-ring) "printf hi\n")))))
 
+(ert-deftest omacs-transcript-test-second-start-drops-the-first-attempt ()
+  "A `start' update inside a message voids what the first attempt streamed.
+omp sends one when a provider replays a message from its first block, as
+openai-codex does after a recovered stream error.  No capture holds one:
+the frames follow the agent loop and the delta projection of omp 19.1.1."
+  (omacs-transcript-test--with-view (buffer session "selftest-run.jsonl")
+    (let ((retried '(:type "toolCall" :id "retried" :name "write"
+                     :arguments (:path "kept.txt" :content "x"))))
+      (cl-flet* ((receive (frame)
+                   (omacs-session--receive session (json-parse-string (json-serialize frame))))
+                 (update (&rest event)
+                   (receive `(:type "message_update" :messageId "replayed"
+                              :message (:role "assistant") :assistantMessageEvent ,event))))
+        (receive '(:type "message_start" :messageId "replayed"
+                   :message (:role "assistant" :content [])))
+        (update :type "thinking_delta" :contentIndex 0 :delta "first thought")
+        (update :type "toolcall_start" :contentIndex 1
+                :block '(:type "toolCall" :id "abandoned" :name "write" :arguments ()))
+        (should (omacs-transcript-test--contains "^first thought\n▸ write"))
+        (update :type "start" :message '(:role "assistant" :content []))
+        (update :type "thinking_delta" :contentIndex 0 :delta "second thought")
+        (update :type "text_delta" :contentIndex 1 :delta "second answer")
+        (should (omacs-transcript-test--contains "^second thought\nsecond answer$"))
+        (should-not (omacs-transcript-test--contains "first thought\\|▸ write"))
+        (update :type "toolcall_end" :contentIndex 2 :toolCall retried)
+        (receive `(:type "message_end" :messageId "replayed"
+                   :message (:role "assistant"
+                             :content [(:type "thinking" :thinking "second thought")
+                                       (:type "text" :text "second answer")
+                                       ,retried])))
+        (should (omacs-transcript-test--contains
+                 "^second thought\nsecond answer\n+▸ write +kept\\.txt"))
+        (should-not (omacs-transcript-test--contains "first thought"))
+        ;; The session knows only the call that the second attempt made.
+        (should (equal (mapcar #'omacs-tool-call-id (omacs-session-tool-calls session))
+                       '("retried")))))))
+
 (defun omacs-transcript-test--shown-p (text &optional buffer)
   "Return non-nil if TEXT is visible in BUFFER, the current one by default."
   (with-current-buffer (or buffer (current-buffer))

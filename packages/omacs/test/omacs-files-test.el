@@ -276,6 +276,30 @@ With LEAVE-DISK, do not simulate the recorded tool calls."
           (should (equal (omacs-ledger-baseline (omacs-ledger-entry ledger "a.txt")) expected-a))
           (should (equal (omacs-ledger-baseline (omacs-ledger-entry ledger "renamed.txt")) expected-b)))))))
 
+(ert-deftest omacs-files-test-abandoned-call-returns-its-snapshot-budget ()
+  "A write call that a restarted message abandons does not use up the budget.
+omp sends a second `start' when a provider replays a message.  The call of
+the first attempt never runs, so the snapshot taken for it is given back."
+  (let ((omacs-baseline-max-total-bytes 4))
+    (omacs-files-test--with-replay (session omacs-files-test--mutations omacs-files-test--mutation-prefix)
+      (omacs-test-write-bytes (expand-file-name "held.txt") "oak")
+      (omacs-test-write-bytes (expand-file-name "a.txt") "bed")
+      (cl-flet ((update (&rest event)
+                  (omacs-session--receive
+                   session (json-parse-string
+                            (json-serialize
+                             `(:type "message_update" :messageId "replayed"
+                               :message (:role "assistant") :assistantMessageEvent ,event))))))
+        (update :type "toolcall_start" :contentIndex 0
+                :block '(:type "toolCall" :id "abandoned" :name "write" :arguments ()))
+        (update :type "toolcall_delta" :contentIndex 0 :delta "{\"path\":\"held.txt\",\"")
+        (update :type "start" :message '(:role "assistant" :content [])))
+      ;; The recorded turn writes a.txt: its three bytes fit only if the
+      ;; three of held.txt came back.
+      (omacs-files-test--prompt session)
+      (should (equal (omacs-ledger-baseline (omacs-ledger-entry (omacs-ledger session) "a.txt"))
+                     '(snapshot . "bed"))))))
+
 (ert-deftest omacs-files-test-binary-symlink-ledger-row ()
   (omacs-files-test--with-replay (session "host-ui-approvals-rpc-ui.jsonl" "/tmp/omacs-probe/host-ui/work/")
     (let* ((binary (unibyte-string 0 255 ?x))

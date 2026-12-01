@@ -49,7 +49,9 @@
 ;; a finished tool.  `resync' end sees :btw-history and :subagents snapshots
 ;; from omp; held prompts are sent only afterwards.  On exit `tool-call' with
 ;; status `unknown' means a running tool's outcome is unknown (check disk for
-;; files named by those cards).  `exit' sees the stopped session and intact draft.
+;; files named by those cards).  A call that a restarted message abandons is
+;; reported the same way and then leaves the registry.  `exit' sees the
+;; stopped session and intact draft.
 ;; An extension or host request can block get_state or prevent settlement.
 ;; Request and cancellation frames for those protocols are dispatched immediately.
 ;; The ready frame's shell capability is available as :bash-exclude-from-context.
@@ -1265,11 +1267,39 @@ falling back to the first child call with that ID."
               (or (omacs-tool-call-intent call) (omacs-get block "arguments" "intent"))))
       call)))
 
+(defun omacs-session--forget-attempt (session message-id agent)
+  "Forget the tool calls of MESSAGE-ID whose arguments were still streaming.
+AGENT is the sub-agent that owns the message, or nil.  omp sends a
+second `start' when a provider replays a message from its first block.
+A call that the first attempt left unfinished never runs and gets no
+result.  Observers see it end with status `unknown' before it leaves
+the registry, so they give up what they hold for it."
+  (let ((streams (omacs-session-stream-tools session))
+        abandoned)
+    (maphash (lambda (key call)
+               (when (and (equal (car key) agent) (equal (cadr key) message-id))
+                 (push (cons key call) abandoned)))
+             streams)
+    (pcase-dolist (`(,key . ,call) abandoned)
+      (remhash key streams)
+      (setf (omacs-tool-call-status call) 'unknown
+            (omacs-tool-call-ended call) (float-time))
+      (omacs-session-notify session 'tool-call call)
+      (remhash (omacs-session--tool-key (omacs-tool-call-id call) agent)
+               (omacs-session-tools session))
+      (setf (omacs-session-tool-order session)
+            (delq call (omacs-session-tool-order session))))
+    (when abandoned
+      (setf (omacs-session-tool-tail session)
+            (last (omacs-session-tool-order session))))))
+
 (defun omacs-session--tool-delta (session frame agent)
   (let* ((event (gethash "assistantMessageEvent" frame))
          (type (omacs-get event "type"))
          (message-id (gethash "messageId" frame))
          (index (omacs-get event "contentIndex")))
+    (when (equal type "start")
+      (omacs-session--forget-attempt session message-id agent))
     (when (member type '("toolcall_start" "toolcall_delta" "toolcall_end"))
       (let* ((key (list agent message-id index))
              (table (omacs-session-stream-tools session))

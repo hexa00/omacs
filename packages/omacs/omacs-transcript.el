@@ -2136,8 +2136,7 @@ deltas, which still follow.  Such a block is drawn from its own events,
 or from the finished message if it never streams."
   (let ((index 0))
     (seq-doseq (block content)
-      (unless (or (alist-get index (cdr stream))
-                  (memq (omacs-transcript--block-kind block) '(assistant thinking)))
+      (unless (memq (omacs-transcript--block-kind block) '(assistant thinking))
         (omacs-transcript--store-stream-block
          stream index (omacs-transcript--draw-block
                        id (car stream) index block
@@ -2170,7 +2169,13 @@ or from the finished message if it never streams."
          (type (omacs-get event "type"))
          (block (omacs-get event "block")))
     (if (equal type "start")
-        (omacs-transcript--seed-stream id stream (omacs-get event "message" "content"))
+        (progn
+          ;; A second start: the provider replays the message from its first
+          ;; block, so the blocks of the first attempt are void.
+          (dolist (entry (cdr stream))
+            (omacs-transcript--forget-stream-block (cdr entry)))
+          (setcdr stream nil)
+          (omacs-transcript--seed-stream id stream (omacs-get event "message" "content")))
       (when (integerp index)
         (pcase type
           ((or "text_start" "text_delta" "text_end" "thinking_start" "thinking_delta" "thinking_end")
