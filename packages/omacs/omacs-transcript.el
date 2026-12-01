@@ -2588,14 +2588,7 @@ image, and an image at a new size is decoded again."
                          (and (> requests 0) (format "⚠ %d %s" requests
                                                      (if (= requests 1) "request" "requests")))
                          (and (omacs-transcript-new-output-p window) "↓ new")))
-           (name (omacs-session-name session))
-           (identity (omacs-transcript--header-join
-                      (mapcar #'omacs-transcript--one-line
-                              (delq nil (list (omacs-session-label session)
-                                              (and name
-                                                   (truncate-string-to-width
-                                                    (omacs-transcript--one-line name)
-                                                    30 nil nil "…")))))))
+           (identity (omacs-transcript--one-line (or (omacs-session-label session) "")))
            (core (omacs-transcript--header-join (append usage (list activity-label) status)))
            (available (- width (string-width core) 3))
            (stalled (omacs-session-stalled session))
@@ -2624,9 +2617,9 @@ image, and an image at a new size is decoded again."
             (setq status (append status (list segment)))
             (cl-decf available (+ 3 (string-width segment))))))
       ;; Session identity gets first claim on the space left by live status.
-      ;; Model:effort and the directory are admitted only if they won't displace it.
+      ;; The directory, then model:effort, are admitted only if they won't displace it.
       (let ((reserve (min (string-width identity) 15)))
-        (dolist (segment (list model place))
+        (dolist (segment (list place model))
           (when (and segment (<= (+ reserve 3 (string-width segment)) available))
             (cl-decf available (+ 3 (string-width segment)))
             (push segment optional))))

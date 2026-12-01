@@ -100,7 +100,7 @@
                 (should (omacs-test-wait-until (lambda () (omacs-test-ready-p session))))
                 (omacs-session-prompt session "Wait for the recorded approval")
                 (should (omacs-test-wait-until (lambda () (omacs-dialog-requests session))))
-                (setf (omacs-session-name session) (concat "100% " (make-string 95 ?s))
+                (setf (omacs-session-label session) (concat "100% " (make-string 95 ?s))
                       (omacs-session-model session) (json-parse-string "{\"id\":\"model%2\"}")
                       (omacs-session-stats session) (json-parse-string "{\"contextUsage\":{\"percent\":23},\"cost\":0.42}")
                       (omacs-session-queue-steering session) ["another prompt"])
@@ -111,7 +111,7 @@
                     (should-not (string-search "$0.42" header))
                     (should (<= (string-width header) (window-text-width window))))
                   (delete-window code))
-                (setf (omacs-session-name session) "100% title")
+                (setf (omacs-session-label session) "100% title")
                 (let ((header (format-mode-line header-line-format nil window buffer)))
                   (should (string-search
                            (format "100%% title · %s · model%%2"
