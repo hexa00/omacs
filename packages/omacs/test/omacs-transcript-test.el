@@ -599,6 +599,35 @@
           (omacs-copy)
           (should (equal (car kill-ring) answer)))))))
 
+(ert-deftest omacs-transcript-test-replay-draws-start-snapshot-text-once ()
+  "A block shows its text once while it streams, in both recorded turns.
+omp takes the snapshot for `message_start' late: the first block, thinking
+in one capture and text in the other, already holds the text of its first
+deltas there, and those deltas still follow."
+  (let ((omacs-session--frame-handlers (copy-hash-table omacs-session--frame-handlers))
+        drawn)
+    ;; A block's end event carries its whole text.  Before the transcript
+    ;; applies the event, the buffer holds only what the deltas drew.
+    (omacs-session-add-frame-handler
+     "message_update"
+     (lambda (session frame)
+       (let ((event (omacs-get frame "assistantMessageEvent")))
+         (when (member (omacs-get event "type") '("thinking_end" "text_end"))
+           (with-current-buffer (omacs-transcript-buffer session)
+             (push (and (omacs-transcript-test--contains
+                         (concat "^" (regexp-quote (omacs-get event "content"))))
+                        t)
+                   drawn)))))
+     -90)
+    (dolist (fixture '("turn-stream-snapshot-thinking.jsonl" "turn-stream-snapshot-text.jsonl"))
+      (omacs-transcript-test--with-view (buffer session fixture)
+        (let ((prompt (seq-find (lambda (frame) (equal (omacs-get frame "type") "prompt"))
+                                (omacs-test-fixture-frames fixture "out"))))
+          (omacs-transcript-test--await
+           (omacs-session-prompt session (omacs-get prompt "message")) 'completed))))
+    ;; The thinking and the text block of the first turn, the text of the second.
+    (should (equal drawn '(t t t)))))
+
 (ert-deftest omacs-transcript-test-replay-keeps-mutation-cards-in-conversation-order ()
   (omacs-transcript-test--with-view (buffer session "turn-stream-mutations.jsonl")
     (omacs-transcript-test--await

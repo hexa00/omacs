@@ -2129,19 +2129,19 @@ Return the ID of the first queued element."
       (puthash id t omacs-transcript--finished))))
 
 (defun omacs-transcript--seed-stream (id stream content)
-  "Draw the initial CONTENT supplied for assistant STREAM in message ID."
+  "Draw the tool and image blocks of start snapshot CONTENT.
+STREAM is the assistant stream of message ID.  omp takes the snapshot
+late: a text or thinking block in it can already hold the block's first
+deltas, which still follow.  Such a block is drawn from its own events,
+or from the finished message if it never streams."
   (let ((index 0))
     (seq-doseq (block content)
-      (unless (alist-get index (cdr stream))
-        (let ((kind (omacs-transcript--block-kind block)))
-          (if (memq kind '(assistant thinking))
-              (omacs-transcript--append-block
-               (omacs-transcript--start-text id stream index kind)
-               (omacs-transcript--block-text block))
-            (omacs-transcript--store-stream-block
-             stream index (omacs-transcript--draw-block
-                           id (car stream) index block
-                           (omacs-transcript--stream-before stream index) nil t)))))
+      (unless (or (alist-get index (cdr stream))
+                  (memq (omacs-transcript--block-kind block) '(assistant thinking)))
+        (omacs-transcript--store-stream-block
+         stream index (omacs-transcript--draw-block
+                       id (car stream) index block
+                       (omacs-transcript--stream-before stream index) nil t)))
       (cl-incf index))))
 
 (defun omacs-transcript--message-start (session frame)
