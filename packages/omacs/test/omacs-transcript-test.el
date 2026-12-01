@@ -779,7 +779,11 @@ deltas there, and those deltas still follow."
       (should (omacs-test-wait-until (lambda () (string-match-p "idle" (omacs-transcript-test--header)))))
       (let ((header (omacs-transcript-test--header)))
         (should (string-match-p "gpt-6.1-sol · think low" header))
-        (should (string-match-p "ctx [0-9]+% · \\$[0-9.]+ · [0-9]+ tok" header)))
+        (should (string-match-p "ctx [0-9]+% · ● idle" header))
+        (should-not (string-match-p "\\$[0-9]\\| tok\\b" header))
+        (should (string-search (directory-file-name
+                                (abbreviate-file-name (omacs-session-cwd session)))
+                               header)))
       (omacs-transcript-test--key "g")
       (should (omacs-test-wait-until (lambda () (omacs-transcript-test--contains "^\\[Load earlier turns\\]"))))
       (should (omacs-transcript-test--contains "Write a 200 word explanation"))

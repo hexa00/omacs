@@ -2513,6 +2513,46 @@ image, and an image at a new size is decoded again."
     ("low_priority" "Limit: low priority")
     ("wrap_up" "Limit: wrap-up")))
 
+(defvar-local omacs-transcript--branch nil
+  "Cached (TIME DIRECTORY . BRANCH) for the header.")
+
+(defun omacs-transcript--read-branch (directory)
+  "Return the Git branch of DIRECTORY, a short hash when detached, or nil."
+  (when-let* (((not (file-remote-p directory)))
+              (top (locate-dominating-file directory ".git"))
+              (dot (expand-file-name ".git" top))
+              (git (if (file-directory-p dot)
+                       dot
+                     (with-temp-buffer
+                       (insert-file-contents dot)
+                       (when (looking-at "gitdir: *\\(.+\\)$")
+                         (expand-file-name (match-string 1) top)))))
+              (head (expand-file-name "HEAD" git))
+              ((file-readable-p head)))
+    (with-temp-buffer
+      (insert-file-contents head)
+      (cond
+       ((looking-at "ref: refs/heads/\\(.+\\)$") (match-string 1))
+       ((looking-at "[0-9a-f]\\{7\\}") (match-string 0))))))
+
+(defun omacs-transcript--branch (directory)
+  "Return the Git branch of DIRECTORY, read at most every two seconds."
+  (let ((cached omacs-transcript--branch))
+    (if (and cached
+             (equal (cadr cached) directory)
+             (< (- (float-time) (car cached)) 2))
+        (cddr cached)
+      (let ((branch (ignore-errors (omacs-transcript--read-branch directory))))
+        (setq omacs-transcript--branch (cons (float-time) (cons directory branch)))
+        branch))))
+
+(defun omacs-transcript--place (session)
+  "Return SESSION's working directory and Git branch for the header."
+  (when-let* ((directory (omacs-session-cwd session)))
+    (let ((branch (omacs-transcript--branch directory)))
+      (concat (directory-file-name (abbreviate-file-name directory))
+              (and branch (format " (%s)" branch))))))
+
 (defun omacs-transcript--header ()
   "Return the unescaped header of the current transcript."
   (when-let* ((session omacs-buffer-session))
@@ -2526,11 +2566,8 @@ image, and an image at a new size is decoded again."
            (thinking (omacs-session-thinking session))
            (thought (and thinking (format "think %s" (omacs-transcript--one-line thinking))))
            (context (omacs-get stats "contextUsage" "percent"))
-           (cost (omacs-get stats "cost"))
-           (tokens (omacs-get stats "tokens" "total"))
-           (tokens (and (numberp tokens) (format "%d tok" tokens)))
-           (usage (list (and (numberp context) (format "ctx %.0f%%" context))
-                        (and (numberp cost) (format "$%.2f" cost))))
+           (place (omacs-transcript--place session))
+           (usage (list (and (numberp context) (format "ctx %.0f%%" context))))
            (activity (omacs-session-activity session))
            (since (omacs-session-activity-since session))
            (elapsed (when (and since (omacs-transcript--active-p session))
@@ -2579,19 +2616,20 @@ image, and an image at a new size is decoded again."
             (setq status (append status (list segment)))
             (cl-decf available (+ 3 (string-width segment))))))
       ;; Session identity gets first claim on the space left by live status.
-      ;; Model/effort and tokens are admitted only if they won't displace it.
+      ;; Model/effort and the directory are admitted only if they won't displace it.
       (setq model (and model (omacs-transcript--one-line model)))
       (let ((reserve (min (string-width identity) 15)))
-        (dolist (segment (list model thought tokens))
+        (dolist (segment (list model thought place))
           (when (and segment (<= (+ reserve 3 (string-width segment)) available))
             (cl-decf available (+ 3 (string-width segment)))
             (push segment optional))))
       (setq identity (when (> available 0)
                        (truncate-string-to-width identity available nil nil "…"))
             head (omacs-transcript--header-join
-                  (append (list identity (and (memq model optional) model)
+                  (append (list identity (and (memq place optional) place)
+                                (and (memq model optional) model)
                                 (and (memq thought optional) thought))
-                          usage (list (and (memq tokens optional) tokens) activity-label) status)))
+                          usage (list activity-label) status)))
       (setq extra (omacs-transcript--header-join
                    (mapcar #'omacs-transcript--one-line
                            (delq nil (nconc (list (omacs-transcript--todo-segment session)
