@@ -227,6 +227,34 @@
       (omacs-tools-test--toggle)
       (omacs-tools-test--assert-text "\nchild-ok"))))
 
+(ert-deftest omacs-tools-task-report-links-open-source-lines ()
+  (let* ((root (file-name-as-directory (make-temp-file "omacs-tools-report-" t)))
+         (file (expand-file-name "src/file.el" root))
+         (report "1. **The row is read.** [`read_row`](src/file.el#L7-L9)\n")
+         (card (omacs-tools--make-card
+                :children (list (list "Reviewer" "review-agent" 'completed 3 100 0.1
+                                      nil "Review" report))))
+         (call (make-omacs-tool-call :id "task-1" :name "task")))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory file) t)
+          (write-region "" nil file nil 'silent)
+          (with-temp-buffer
+            (omacs-transcript-mode)
+            (setq default-directory root)
+            (let ((inhibit-read-only t))
+              (omacs-tools--insert-task call card))
+            (should (string-search report (buffer-string)))
+            (let ((position (progn (goto-char (point-min))
+                                   (search-forward "read_row")
+                                   (match-beginning 0)))
+                  visited)
+              (cl-letf (((symbol-function 'omacs-files-visit)
+                         (lambda (path &optional line) (setq visited (list path line)))))
+                (button-activate (button-at position)))
+              (should (equal visited (list file 7))))))
+      (delete-directory root t))))
+
 (ert-deftest omacs-tools-recorded-ask ()
   (let ((call (omacs-tools-test--fixture-call "host-ui-forms.jsonl" "ask")))
     (omacs-tools-test--with-card (_buffer nil call)

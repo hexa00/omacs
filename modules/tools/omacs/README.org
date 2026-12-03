@@ -77,7 +77,8 @@ closed on its own, =C-c j c= repairs the pair.
 Click a file reference in the transcript, or press =RET= on it, to open
 the file at the referenced line in a code window. Existing project files
 can be referenced as =src/file.el:42= or =src/file.el#L42=, either inline
-or as the target of a Markdown link.
+or as the target of a Markdown link. Ranges (=src/file.el:42-50=,
+=src/file.el#L42-L50=, or =src/file.el#L42-50=) open at their first line.
 
 The =config.el= of this repository, not the module, binds =C-c= with an arrow
 key: it selects the window in the direction of the arrow, and the transcript

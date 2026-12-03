@@ -118,7 +118,12 @@
 (defconst omacs-markdown--url
   (concat omacs-markdown--url-prefix (rx (+ (not (any " \t\n\r<>\"'`"))))))
 (defconst omacs-markdown--line-number
-  (rx (or ":" "#L") (group (in "1-9") (* digit)) symbol-end))
+  (rx (or (seq ":" (group-n 1 (in "1-9") (* digit)) (? "-" (+ digit)))
+          (seq "#L" (group-n 1 (in "1-9") (* digit)) (? "-" (? "L") (+ digit))))))
+(defconst omacs-markdown--target-line-reference
+  (rx bos (group-n 2 (+ (not (any ":\n")))) (regexp omacs-markdown--line-number) eos))
+(defconst omacs-markdown--bare-line-reference
+  (rx (regexp omacs-markdown--line-number) symbol-end))
 (defconst omacs-markdown--table-separator-cell (rx (* blank) (? ":") (+ "-") (? ":") (* blank)))
 
 (defvar-keymap omacs-markdown--button-map
@@ -177,11 +182,9 @@ DIRECTORY defaults to the current buffer's `default-directory'."
 
 (defun omacs-markdown--target-with-line (beg end target directory)
   "Link BEG through END when TARGET is a file reference below DIRECTORY."
-  (when (string-match (rx bos (group (+ (not (any ":\n")))) (or ":" "#L")
-                          (group (in "1-9") (* digit)) eos)
-                      target)
-    (let ((path (match-string 1 target))
-          (line (string-to-number (match-string 2 target))))
+  (when (string-match omacs-markdown--target-line-reference target)
+    (let ((path (match-string 2 target))
+          (line (string-to-number (match-string 1 target))))
       (when-let* ((file (omacs-markdown-project-file path directory)))
         (omacs-markdown--file-button beg end file line)
         t))))
@@ -282,7 +285,7 @@ Keep balanced parentheses and brackets."
                 (when (omacs-web-url-p target)
                   (omacs-markdown--url-button start finish target)))))))))
   (goto-char beg)
-  (while (re-search-forward omacs-markdown--line-number end t)
+  (while (re-search-forward omacs-markdown--bare-line-reference end t)
     (let* ((colon (match-beginning 0))
            (finish (match-end 0))
            (start (save-excursion
