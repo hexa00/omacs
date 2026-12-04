@@ -1,0 +1,33 @@
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: window tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 15
+    steps:
+      - name: Install graphical Emacs and Xvfb
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            diffutils emacs-gtk+x11 git make xorg-x11-server-Xvfb xorg-x11-xauth
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make test-windows
+        working-directory: packages/omacs

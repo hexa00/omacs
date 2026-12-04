@@ -1,0 +1,36 @@
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: lint
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    container: silex/emacs:31.1-ci
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make lint
+        working-directory: packages/omacs
+      - name: Require package-lint
+        run: |
+          set -- "${XDG_CACHE_HOME:-$HOME/.cache}"/omacs/package-lint/package-lint-*/package-lint.el
+          if [ ! -f "$1" ]; then
+            echo '::error::package-lint was not installed.'
+            exit 1
+          fi

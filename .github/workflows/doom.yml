@@ -1,0 +1,43 @@
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: doom tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  doom:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 35
+    steps:
+      - name: Install graphical Emacs and Doom test dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            dejavu-sans-mono-fonts diffutils emacs-gtk+x11 emacsclient gcc \
+            git make ripgrep rsync xorg-x11-server-Xvfb xorg-x11-xauth
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The job runs as root on a checkout that the runner's user owns, and
+      # actions/checkout removes its own safe.directory entry when it ends.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Cache Straight repositories
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/omacs/doom-test/repos
+          key: doom-repos-v1-${{ runner.arch }}-${{ hashFiles('bin/setup', 'init.el', 'packages.el', 'modules/**/packages.el') }}
+      - run: make test-doom
+        working-directory: packages/omacs
