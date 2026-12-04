@@ -340,6 +340,10 @@
             (omacs-mr-test--assert-local-request (car (omacs-mr-gitlab-test--requests)) clone
                                                  omacs-mr-test--route)
             (should (equal path (concat clone "-mr-1")))
+            (with-current-buffer document
+              (should (string-search "not reviewed yet · r reviews" (omacs-mr--review-header)))
+              ;; Session commands in the document must find the worktree's session.
+              (should (equal (omacs-project-root) (file-name-as-directory path))))
             (should (equal omacs-mr-test--source (omacs-mr-git-test--git path "branch" "--show-current")))
             (should (equal (concat "origin/" omacs-mr-test--source)
                            (omacs-mr-git-test--git path "rev-parse" "--abbrev-ref" "@{upstream}")))

@@ -524,8 +524,10 @@ and restore its previous configuration on leaving."
     (browse-url (omacs-mr-gitlab-mr-url ref (plist-get (gethash ref omacs-mr--list-rows) :web-url)))))
 
 (defun omacs-mr--help ()
+  "Show the keys of the merge request list or of the review document."
   (interactive)
-  (describe-mode))
+  (describe-keymap (if (derived-mode-p 'omacs-mr-list-mode) 'omacs-mr-list-mode-map
+                     'omacs-mr-review-mode-map)))
 
 (defvar-keymap omacs-mr-list-mode-map
   :doc "Keys for the merge request list."
@@ -799,6 +801,19 @@ against the merge requests already read in that repository by `omacs-mr'."
 (defun omacs-mr--path (review)
   (plist-get (omacs-mr--review-record review) :path))
 
+(defun omacs-mr--project-root (buffer)
+  "Return the worktree of BUFFER's review, else its ordinary project root.
+Session commands in a review's own buffers then find the review's session."
+  (or (when-let* ((review (buffer-local-value 'omacs-mr--current buffer))
+                  (path (omacs-mr--path review)))
+        (file-name-as-directory path))
+      (funcall (default-value 'omacs-project-root-function) buffer)))
+
+(defun omacs-mr--attach (review)
+  "Make the current buffer one of REVIEW's own buffers."
+  (setq-local omacs-mr--current review
+              omacs-project-root-function #'omacs-mr--project-root))
+
 (defun omacs-mr--branch (review)
   (plist-get (omacs-mr--review-record review) :branch))
 
@@ -814,7 +829,7 @@ against the merge requests already read in that repository by `omacs-mr'."
 (defun omacs-mr--visit (review)
   (let ((buffer (find-file-noselect (omacs-mr--file review))))
     (with-current-buffer buffer
-      (setq-local omacs-mr--current review)
+      (omacs-mr--attach review)
       (setf (omacs-mr--review-document review) buffer)
       (unless omacs-mr-review-mode
         (omacs-mr-review-mode 1)))
@@ -1179,6 +1194,9 @@ against the merge requests already read in that repository by `omacs-mr'."
                    (format "head %s" (omacs-mr--short-sha (plist-get data :head)))
                    (and counts (string-join counts " · "))
                    (and round (omacs-mr--elapsed round))
+                   (and (not round) (not (plist-get data :round))
+                        (not (omacs-mr--closed review)) (not (omacs-mr--review-blocker review))
+                        "not reviewed yet · r reviews")
                    (omacs-mr--sending-status review)
                    (and (omacs-mr--closed review) (format "merge request %s" (omacs-mr--closed review)))
                    (and (not (omacs-mr--closed review)) (omacs-mr--mr-changed-p review data)
@@ -1394,7 +1412,7 @@ against the merge requests already read in that repository by `omacs-mr'."
                            (erase-buffer)
                            (insert text)
                            (special-mode)
-                           (setq-local omacs-mr--current review)))
+                           (omacs-mr--attach review)))
                        (omacs-mr--show-code origin buffer first nil))
                    (omacs-mr--report (or (omacs-mr--error result) "File is absent from this commit")))))))))))))
 
@@ -1544,7 +1562,8 @@ against the merge requests already read in that repository by `omacs-mr'."
                 (insert (plist-get map :diff))
                 (diff-mode)
                 (omacs-mr--diff-mode 1)
-                (setq-local omacs-mr--current review buffer-read-only t)
+                (omacs-mr--attach review)
+                (setq-local buffer-read-only t)
                 (let ((target (omacs-mr--diff-mark map issue)))
                   (set-buffer-modified-p nil)
                   (when (and issue (not target))
@@ -1711,7 +1730,7 @@ against the merge requests already read in that repository by `omacs-mr'."
            (ref (omacs-mr--record-reference data)))
       (when (and (plist-get ref :host)
                  (equal (expand-file-name buffer-file-name) (omacs-mr-doc-path ref)))
-        (setq-local omacs-mr--current (omacs-mr--review ref))
+        (omacs-mr--attach (omacs-mr--review ref))
         (setf (omacs-mr--review-document omacs-mr--current) (current-buffer))
         (rename-buffer (format "*omacs-mr: %s*" (plist-get data :label)) t))
       (setq-local buffer-read-only t
@@ -1812,8 +1831,8 @@ against the merge requests already read in that repository by `omacs-mr'."
         (with-current-buffer buffer
           (if (or (fboundp 'gfm-mode) (require 'markdown-mode nil t)) (gfm-mode)
             (text-mode))
-          (setq-local omacs-mr--current review
-                      omacs-mr--editor-id id
+          (omacs-mr--attach review)
+          (setq-local omacs-mr--editor-id id
                       omacs-buffer-kind 'edit
                       header-line-format (list (omacs-mr--editor-header issue nil)))
           (insert (or (plist-get issue :comment) ""))
@@ -2198,7 +2217,8 @@ against the merge requests already read in that repository by `omacs-mr'."
          (preview (omacs-mr--make-preview :review review :scope scope :single single)))
     (with-current-buffer buffer
       (omacs-mr-preview-mode)
-      (setq-local omacs-mr--preview preview omacs-mr--current review)
+      (omacs-mr--attach review)
+      (setq-local omacs-mr--preview preview)
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert "Reading comments…\n")))
