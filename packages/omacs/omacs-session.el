@@ -30,6 +30,7 @@
 ;; `omacs-session-tool-call' and `omacs-session-tool-calls' query the registry.
 ;; `omacs-session-tool-outcome' also classifies results read from child history.
 ;;
+;; `omacs-session-launch-functions' adjusts arguments or refuses a start.
 ;; `omacs-session-startup-functions' configures each new process before input
 ;; is released, including when `omacs-session-restart' replaces the process.
 ;; Mode, usage-limit and goal readers track RPC state; auto-retry is `unknown'
@@ -133,6 +134,22 @@ Core negotiation and any attach resync have completed.  Functions may send
 process-scoped setup requests; these go on the wire before held input.
 The hook also runs after a restart, but not when the same process switches
 conversations.")
+
+(define-error 'omacs-session-launch-refused "Omp launch refused" 'omacs-error)
+
+(defvar omacs-session-launch-functions nil
+  "Abnormal hook called with (SESSION ARGS) before every omp launch.
+Each function returns the argument list for the next function or the launch.
+To refuse, signal `omacs-session-launch-refused' with (list REASON), where
+REASON is the text to show in the stopped session's transcript.
+
+ARGS begins with \"--mode\" \"rpc-ui\".  A new conversation has no selector;
+a journal start has \"--resume\" FILE, and a continue has \"--continue\".
+Leave the selector unchanged.  A fresh `omacs-session-start' or a retry uses
+the caller's options or defaults for \"--model\" and \"--thinking\" when
+non-nil, including with a selector; `omacs-session-restart' omits both.
+\"--approval-mode\" is present when set.  `omacs-omp-extra-args' comes last;
+return a new list instead of mutating that shared list.")
 
 (defconst omacs-session--transition-commands
   '("new_session" "switch_session" "fork" "branch" "navigate_tree"))
@@ -268,7 +285,7 @@ a number appended while another session has the label."
                                   (thinking omacs-default-thinking)
                                   (approval-mode omacs-approval-mode)
                                   label)
-  "Start a session from ROOT and return it in the `starting' state.
+  "Start a session from ROOT and return it, stopped if launch was refused.
 RESUME is a saved session file; CONTINUE resumes the most recent session.
 MODEL, THINKING, and APPROVAL-MODE override the corresponding customization.
 LABEL names the session and its buffers when no other session has it."
@@ -288,27 +305,66 @@ LABEL names the session and its buffers when no other session has it."
      (or resume continue))
     session))
 
+(defun omacs-session--connection-exit (session connection event)
+  (let* ((retired (omacs-session-get session :retired-connections))
+         (entry (assq connection retired)))
+    (cond
+     (entry
+      (omacs-session-put session :retired-connections (delq entry retired))
+      (dolist (function (cdr entry))
+        (omacs-call-handler 'stop function session event)))
+     ((eq connection (omacs-session-rpc session))
+      (omacs-session--exit session event)))))
+
+(defun omacs-session--retire-connection (session)
+  ;; The old process can be dead before its exit reaches the session.
+  ;; End its work now; its own exit still delivers the stop callbacks.
+  (when-let* ((old (omacs-session-rpc session))
+              ((not (omacs-session-live-p session)))
+              ((not (eq (omacs-session-activity session) 'stopped))))
+    (let ((callbacks (nreverse (omacs-session-stop-callbacks session))))
+      (omacs-session-put session :retired-connections
+                         (cons (cons old callbacks) (omacs-session-get session :retired-connections)))
+      (setf (omacs-session-stop-callbacks session) nil)
+      (omacs-session--exit session "previous omp exited before restart"))))
+
 (defun omacs-session--launch (session args attach)
-  (let ((directory (omacs-session-cwd session)))
-    (omacs-session--check-version directory)
-    (setf (omacs-session-rpc session)
-          (condition-case err
-              (omacs-rpc-start
-               :name (omacs-session-label session) :program omacs-omp-program
-               :directory directory
-               :args args
-               :on-frame (lambda (frame) (omacs-session--receive session frame))
-               :on-exit (lambda (event) (omacs-session--exit session event))
-               :on-error (lambda (reason) (omacs-session--notice session 'error reason 'protocol))
-               :on-stalled (lambda (command) (omacs-session--set-stalled session command)))
-            (file-error (omacs-session--cannot-run err)))))
-  (omacs-session-put session :bash-exclude-from-context nil)
-  (setf (omacs-session-created-from session) (if attach 'attach 'new)
-        (omacs-session-startup-ready session) nil
-        (omacs-session-ready-timer session)
-        (run-at-time 30 nil #'omacs-session--startup-failed session "No ready frame within 30 s"))
-  (omacs-session--set-modes session :auto-retry 'unknown)
-  (omacs-session--change-activity session 'starting)
+  (condition-case err
+      (progn
+        (run-hook-wrapped
+         'omacs-session-launch-functions
+         (lambda (function)
+           (setq args (funcall function session args))
+           nil))
+        (let ((directory (omacs-session-cwd session))
+              connection)
+          (omacs-session--check-version directory)
+          (omacs-session--retire-connection session)
+          (setq connection
+                (condition-case err
+                    (omacs-rpc-start
+                     :name (omacs-session-label session) :program omacs-omp-program
+                     :directory directory
+                     :args args
+                     :on-frame (lambda (frame) (omacs-session--receive session frame))
+                     :on-exit (lambda (event) (omacs-session--connection-exit session connection event))
+                     :on-error (lambda (reason) (omacs-session--notice session 'error reason 'protocol))
+                     :on-stalled (lambda (command) (omacs-session--set-stalled session command)))
+                  (file-error (omacs-session--cannot-run err))))
+          (setf (omacs-session-rpc session) connection))
+        (omacs-session-put session :bash-exclude-from-context nil)
+        (setf (omacs-session-created-from session) (if attach 'attach 'new)
+              (omacs-session-startup-ready session) nil
+              (omacs-session-ready-timer session)
+              (run-at-time 30 nil #'omacs-session--startup-failed session "No ready frame within 30 s"))
+        (omacs-session--set-modes session :auto-retry 'unknown)
+        (omacs-session--change-activity session 'starting))
+    (omacs-session-launch-refused
+     (let ((reason (or (cadr err) (error-message-string err))))
+       (omacs-log "omp launch refused: %s" reason)
+       (omacs-session--change-activity session 'stopped)
+       ;; The exit notice also supplies the retry button in a not-yet-open view.
+       (omacs-session--notice session 'error reason 'exit))))
   (omacs-session-set-current session))
 
 (defun omacs-session-restart (session)

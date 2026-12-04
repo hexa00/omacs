@@ -74,6 +74,90 @@
       (omacs-host-test--registration 0)
       (should-not (omacs-host-buffer-url (current-buffer))))))
 
+(ert-deftest omacs-host-registers-only-tools-that-accept-a-session ()
+  (let ((omacs-host--tools (copy-alist omacs-host--tools))
+        (omacs-host-enabled nil))
+    (omacs-host-register-tool
+     '(:name "emacs_module" :description "Old definition" :parameters (:type "object"))
+     #'ignore #'always)
+    (omacs-host-register-tool
+     '(:name "emacs_module" :description "Current definition" :parameters (:type "object")
+       :loadMode "essential" :label "Module" :hidden t)
+     #'ignore (lambda (session) (omacs-session-get session :test-tool-accepted)))
+    (dolist (accepted '(nil t))
+      (let ((omacs-session-launch-functions
+             (list (lambda (session args)
+                     (omacs-session-put session :test-tool-accepted accepted)
+                     args))))
+        (omacs-test-with-session (session "sessions-owner.jsonl")
+          (omacs-host-test--ready session)
+          (let ((frames (omacs-test-received "set_host_tools")))
+            (if accepted
+                (should (= 1 (length frames)))
+              (should-not frames)))
+          (omacs-session-put session :test-tool-accepted (not accepted))
+          (should (omacs-host-refresh-tools session))
+          (omacs-host-test--barrier session)
+          (let* ((frames (omacs-test-received "set_host_tools"))
+                 (definitions (omacs-get (car frames) "tools"))
+                 (tool (aref definitions 0)))
+            (should (= 1 (length definitions)))
+            (should (equal (omacs-get tool "name") "emacs_module"))
+            (should (equal (omacs-get tool "description") "Current definition"))
+            (should (equal (omacs-get tool "loadMode") "essential"))
+            (should (equal (omacs-get tool "label") "Module"))
+            (should (eq (omacs-get tool "hidden") t))
+            (if accepted
+                (progn
+                  (should (= 2 (length frames)))
+                  (should (equal (omacs-get (cadr frames) "tools") [])))
+              (should (= 1 (length frames)))))
+          (should-not (omacs-test-received "set_host_uri_schemes")))))))
+
+(ert-deftest omacs-host-dispatches-and-rechecks-registered-tools ()
+  (let ((omacs-host--tools (copy-alist omacs-host--tools))
+        (omacs-host-enabled nil)
+        calls)
+    (omacs-host-register-tool
+     '(:name "emacs_module" :description "Test tool" :parameters (:type "object"))
+     (lambda (session arguments)
+       (push session calls)
+       (pcase (omacs-get arguments "format")
+         ("text" "Plain text: café")
+         ("json" '(:answer "café" :flag :false))
+         (_ (user-error "Module refused this call"))))
+     (lambda (session) (omacs-session-get session :test-tool-accepted)))
+    (omacs-test-with-session (session "sessions-owner.jsonl")
+      (omacs-host-test--ready session)
+      (omacs-session-put session :test-tool-accepted t)
+      (omacs-host-refresh-tools session)
+      (cl-labels ((call (id name format)
+                    (omacs-session--receive
+                     session
+                     (json-parse-string
+                      (json-serialize (list :type "host_tool_call" :id id :toolName name
+                                            :arguments (list :format format)))))
+                    (should
+                     (omacs-test-wait-until
+                      (lambda ()
+                        (seq-find (lambda (frame) (equal (omacs-get frame "id") id))
+                                  (omacs-test-received "host_tool_result")))))))
+        (let ((result (call "plain" "emacs_module" "text")))
+          (should-not (omacs-get result "isError"))
+          (should (equal (omacs-get result "result" "content" 0 "text") "Plain text: café")))
+        (call "json" "emacs_module" "json")
+        (should (equal (omacs-get (omacs-host-test--tool-result "json") "answer") "café"))
+        (call "refused" "emacs_module" "refuse")
+        (should (equal (omacs-host-test--tool-result "refused" t) "Module refused this call"))
+        (omacs-session-put session :test-tool-accepted nil)
+        (call "revoked" "emacs_module" "text")
+        (should (string-search "not enabled" (omacs-host-test--tool-result "revoked" t)))
+        (call "builtin" "emacs_selection" "text")
+        (should (string-search "not enabled" (omacs-host-test--tool-result "builtin" t)))
+        (call "unknown" "emacs_unknown" "text")
+        (should (string-search "Unknown Emacs host tool" (omacs-host-test--tool-result "unknown" t)))
+        (should (equal calls (list session session session)))))))
+
 (defun omacs-host-test--fixture-entries (fixture)
   (with-temp-buffer
     (insert-file-contents (expand-file-name fixture omacs-test-fixture-directory))

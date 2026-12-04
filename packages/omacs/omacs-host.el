@@ -16,10 +16,12 @@
 
 ;;; Commentary:
 
-;; Register project-scoped editor tools and a read-only URI scheme for buffers.
-;; `omacs-host-enabled' controls registration.  `omacs-host-buffer-url'
-;; generates a reference without granting access.  Only explicit user approval
-;; via `omacs-host-grant-buffer' grants the conversation access.
+;; `omacs-host-register-tool' adds a tool with a session predicate;
+;; `omacs-host-refresh-tools' updates the tool set of a running process.
+;; `omacs-host-enabled' controls the built-in tools and the read-only URI
+;; scheme.  `omacs-host-buffer-url' generates a reference without granting
+;; access.  Only explicit user approval via `omacs-host-grant-buffer' grants
+;; the conversation access.
 
 ;;; Code:
 
@@ -34,28 +36,33 @@
 
 (defcustom omacs-host-enabled t
   "Whether to enable the read-only editor bridge.
-When nil, refuse callbacks and do not register tools or URI schemes on
-startup.  Restart omp after enabling the bridge for a running session."
+When nil, disable the built-in tools and URI scheme, not module tools.
+Restart omp after enabling the URI scheme for a running session."
   :type 'boolean
   :group 'omacs)
 
 (defconst omacs-host--empty-parameters
   '(:type "object" :properties nil :additionalProperties :false))
 
-(defconst omacs-host--tools
-  (vector
-   '(:name "emacs_diagnostics"
-     :description "Return current Flycheck or Flymake diagnostics from open Emacs buffers in this project. Pass a file path to limit the results, or omit it for all open project buffers."
-     :parameters
-     (:type "object" :additionalProperties :false
-      :properties
-      (:path (:type "string" :description "File path, absolute or relative to the session working directory."))))
-   (list :name "emacs_buffers"
-         :description "List open Emacs file buffers in this project, with their paths, unsaved-change flags, and one-based visible line ranges where shown."
-         :parameters omacs-host--empty-parameters)
-   (list :name "emacs_selection"
-         :description "Read the active Emacs region, or the line at point if no region is active, in the most recently selected code window for this project."
-         :parameters omacs-host--empty-parameters)))
+(defvar omacs-host--tools nil
+  "Alist of tool names to (DEFINITION HANDLER PREDICATE), newest first.")
+
+(defun omacs-host-register-tool (definition handler predicate)
+  "Register DEFINITION with HANDLER and PREDICATE, returning DEFINITION.
+DEFINITION is a JSON plist with :name, :description and :parameters (its
+JSON schema), optionally :loadMode, :label and :hidden.  It is passed to
+omp unchanged; use :false for JSON false.  Do not mutate it after registering.
+Registering the same name again replaces the entry.
+
+PREDICATE is called with SESSION when advertising tools and before each call.
+HANDLER is called with (SESSION ARGUMENTS), where ARGUMENTS is the decoded
+JSON arguments object, or nil if absent.  Return a string for plain text,
+or a non-string `json-serialize' value for JSON (use :null and :false for
+JSON null and false).  Signal `user-error' with a message to answer with
+an error.  Use `omacs-host-refresh-tools' to update an already live process."
+  (setf (alist-get (plist-get definition :name) omacs-host--tools nil nil #'equal)
+        (list definition handler predicate))
+  definition)
 
 (defconst omacs-host--buffer-prefix "emacs://buffer/")
 (defconst omacs-host--buffer-pattern
@@ -87,10 +94,26 @@ Call only following an explicit decision by the user to share BUFFER."
               (grants (omacs-host--grants session)))
     (eq buffer (gethash url grants))))
 
+(defun omacs-host--send-tools (session &optional include-empty)
+  (let (definitions)
+    (pcase-dolist (`(,_ ,definition ,_ ,predicate) omacs-host--tools)
+      (when (funcall predicate session)
+        (push definition definitions)))
+    (when (or definitions include-empty)
+      (omacs-session-request session "set_host_tools" (list :tools (vconcat definitions))))))
+
+(defun omacs-host-refresh-tools (session)
+  "Send SESSION's current tool set to its live process and return the request id.
+Send an empty set if no registered tool accepts SESSION.  Return nil if the
+process is not ready; normal startup will send the tool set when ready."
+  (when (and (omacs-session-live-p session)
+             (omacs-session-startup-ready session)
+             (not (omacs-session-stopping session)))
+    (omacs-host--send-tools session t)))
+
 (defun omacs-host--register (session)
+  (omacs-host--send-tools session)
   (when omacs-host-enabled
-    ;; The standard registration defaults give these discoverable tools exec tier.
-    (omacs-session-request session "set_host_tools" (list :tools omacs-host--tools))
     (omacs-session-request
      session "set_host_uri_schemes"
      '(:schemes [(:scheme "emacs" :description "Emacs buffers shared in prompts"
@@ -116,7 +139,7 @@ Call only following an explicit decision by the user to share BUFFER."
       (list :startLine (line-number-at-pos start t)
             :endLine (line-number-at-pos (max start (1- end)) t)))))
 
-(defun omacs-host--buffers (session)
+(defun omacs-host--buffers (session _args)
   (let (rows)
     (dolist (buffer (buffer-list))
       (when-let* ((file (omacs-host--project-file session buffer)))
@@ -168,7 +191,7 @@ Call only following an explicit decision by the user to share BUFFER."
                    (omacs-host--project-code-buffer-p session (window-buffer window)))
           (setq recent window))))))
 
-(defun omacs-host--selection (session)
+(defun omacs-host--selection (session _args)
   (let ((window (omacs-host--code-window session)))
     (unless window
       (user-error "No project code window is open in Emacs"))
@@ -216,16 +239,21 @@ Return each buffer once; finding a URL does not grant access."
         (widen)
         (buffer-substring-no-properties (point-min) (point-max))))))
 
-(defun omacs-host--tool-text (session frame)
-  (decode-coding-string
-   (json-serialize
-    (pcase (omacs-get frame "toolName")
-      ("emacs_buffers" (omacs-host--buffers session))
-      ("emacs_selection" (omacs-host--selection session))
-      ("emacs_diagnostics" (omacs-host--diagnostics session (omacs-get frame "arguments")))
-      (_ (user-error "Unknown Emacs host tool")))
-    :null-object :null :false-object :false)
-   'utf-8))
+(defun omacs-host--tool-text (session frame id)
+  (let* ((name (omacs-get frame "toolName"))
+         (entry (assoc name omacs-host--tools)))
+    (unless entry (user-error "Unknown Emacs host tool: %s" name))
+    (pcase-let ((`(,_ ,_ ,handler ,predicate) entry))
+      (unless (funcall predicate session)
+        (user-error "Emacs host tool is not enabled for this session: %s" name))
+      (omacs-session-send
+       session (list :type "host_tool_update" :id id
+                     :partialResult '(:content [(:type "text" :text "Reading Emacs editor context…")])))
+      (let ((result (funcall handler session (omacs-get frame "arguments"))))
+        (if (stringp result)
+            result
+          (decode-coding-string (json-serialize result :null-object :null :false-object :false)
+                                'utf-8))))))
 
 (defun omacs-host--result (type id text &optional failure)
   (if (equal type "host_tool_result")
@@ -240,17 +268,12 @@ Return each buffer once; finding a URL does not grant access."
     (let* ((id (cdr key))
            (result
             (condition-case err
-                (progn
-                  (unless omacs-host-enabled (user-error "The Emacs bridge is disabled"))
-                  (when (equal type "host_tool_result")
-                    (omacs-session-send
-                     session (list :type "host_tool_update" :id id
-                                   :partialResult
-                                   '(:content [(:type "text" :text "Reading Emacs editor context…")]))))
-                  (omacs-host--result type id
-                                      (if (equal type "host_tool_result")
-                                          (omacs-host--tool-text session frame)
-                                        (omacs-host--read-uri session frame))))
+                (omacs-host--result
+                 type id
+                 (if (equal type "host_tool_result")
+                     (omacs-host--tool-text session frame id)
+                   (unless omacs-host-enabled (user-error "The Emacs bridge is disabled"))
+                   (omacs-host--read-uri session frame)))
               (user-error (omacs-host--result type id (error-message-string err) t))
               (error
                (omacs-log "Emacs bridge callback failed: %s" (car err))
@@ -305,6 +328,29 @@ Return each buffer once; finding a URL does not grant access."
      (when-let* ((pending (omacs-session-get session :host-pending)))
        (maphash (lambda (_key timer) (cancel-timer timer)) pending)
        (clrhash pending)))))
+
+(defun omacs-host--general-tool-p (_session)
+  omacs-host-enabled)
+
+;; The standard registration defaults give these discoverable tools exec tier.
+(omacs-host-register-tool
+ '(:name "emacs_diagnostics"
+   :description "Return current Flycheck or Flymake diagnostics from open Emacs buffers in this project. Pass a file path to limit the results, or omit it for all open project buffers."
+   :parameters
+   (:type "object" :additionalProperties :false
+    :properties
+    (:path (:type "string" :description "File path, absolute or relative to the session working directory."))))
+ #'omacs-host--diagnostics #'omacs-host--general-tool-p)
+(omacs-host-register-tool
+ (list :name "emacs_buffers"
+       :description "List open Emacs file buffers in this project, with their paths, unsaved-change flags, and one-based visible line ranges where shown."
+       :parameters omacs-host--empty-parameters)
+ #'omacs-host--buffers #'omacs-host--general-tool-p)
+(omacs-host-register-tool
+ (list :name "emacs_selection"
+       :description "Read the active Emacs region, or the line at point if no region is active, in the most recently selected code window for this project."
+       :parameters omacs-host--empty-parameters)
+ #'omacs-host--selection #'omacs-host--general-tool-p)
 
 (add-hook 'omacs-session-startup-functions #'omacs-host--register)
 (omacs-session-add-frame-handler "host_tool_call" #'omacs-host--tool-call)

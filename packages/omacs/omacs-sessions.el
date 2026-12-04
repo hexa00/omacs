@@ -36,6 +36,9 @@
 ;; `omacs-reopen-last-session' set, the conversation shown last is
 ;; written down, and `omacs-sessions-reopen-last-after-startup' re-opens
 ;; it when Emacs starts; `omacs-sessions-reopen-last' does so at once.
+;; `omacs-sessions-open-functions' can claim a journal before either opener.
+;; `omacs-session-single-conversation-p' tests whether a module has reserved
+;; the session's process for its current conversation.
 
 ;;; Code:
 
@@ -61,6 +64,14 @@
 
 (defvar omacs-sessions--rows (make-hash-table :test #'equal)
   "Read-only row metadata keyed by absolute file name.")
+
+(defvar omacs-sessions-open-functions nil
+  "Abnormal hook called with the absolute journal name and the opening source.
+The source is `picker' or `reopen'.  It runs even when the file does not exist.
+The first non-nil result claims the open,
+and skips the default path.  A claiming function takes care of opening the
+conversation and may return its session object; other non-nil values claim
+the open without supplying a session to the caller.")
 
 (defun omacs-sessions--nonempty (value)
   (and (stringp value) (not (string-empty-p value)) value))
@@ -457,47 +468,59 @@ the conversation has said nothing yet: start a new session in ROOT.
 LABEL names a new session as `omacs-session-start' describes, and tells
 two conversations of ROOT apart that have said nothing.
 
-Return nil and start nothing when ROOT is not a directory of this
-machine, when FILE is not a file name of this machine, when another
+`omacs-sessions-open-functions' may claim FILE, skipping the default path
+and returning the claiming function's session object, or nil if it has none.
+Otherwise return nil and start nothing when ROOT is not a directory of
+this machine, when FILE is not a file name of this machine, when another
 Emacs shows the conversation, and when omp would have to be run on a
 session file whose lease another omp holds."
-  (when (and (omacs-sessions--saved-name-p root) (file-directory-p root)
+  (when (and (omacs-sessions--saved-name-p root)
              (or (null file) (omacs-sessions--saved-name-p file)))
-    (let* ((root (file-name-as-directory (expand-file-name root)))
-           (saved file)
-           (file (and file (file-regular-p file) file))
-           (known (omacs-sessions--session-of root file label)))
+    (let ((claimed (omacs-sessions--claim-open file 'reopen)))
       (cond
-       ;; A session that runs here needs no omp, whoever else has the file.
-       ((and known (omacs-session-live-p known))
-        known)
-       ((and saved (omacs-sessions--shown-in-another-emacs-p saved))
-        (omacs-sessions--not-reopened root "Emacs"))
-       (t
-        (let* ((journal (if known
-                            (and (omacs-sessions--written-p known) (omacs-session-file known))
-                          file))
-               (held (and journal
-                          (eq (gethash journal (omacs-sessions-leases (list journal))) 'held)))
-               ;; Emacs waited for omp's answer, and timers ran meanwhile:
-               ;; another caller may have re-opened the conversation.
-               (known (omacs-sessions--session-of root file label)))
-          (cond
-           ((and known (omacs-session-live-p known))
-            known)
-           (held
-            (omacs-sessions--not-reopened root "omp"))
-           (known
-            (omacs-sessions--revive known))
-           ((not file)
-            (omacs-session-start root :label label))
-           (t
-            ;; As for a restart, the session file decides the model and
-            ;; the thinking level, not the defaults for new sessions.
-            (let ((session (omacs-session-start root :resume file :model nil
-                                                :thinking nil :label label)))
-              (omacs-session-put session :reopened-from file)
-              session)))))))))
+       (claimed (and (omacs-session-p claimed) claimed))
+       ((file-directory-p root) (omacs-sessions--reopen-default root file label))))))
+
+(defun omacs-sessions--claim-open (file source)
+  (when (omacs-sessions--saved-name-p file)
+    (run-hook-with-args-until-success 'omacs-sessions-open-functions file source)))
+
+(defun omacs-sessions--reopen-default (root file label)
+  (let* ((root (file-name-as-directory (expand-file-name root)))
+         (saved file)
+         (file (and file (file-regular-p file) file))
+         (known (omacs-sessions--session-of root file label)))
+    (cond
+     ;; A session that runs here needs no omp, whoever else has the file.
+     ((and known (omacs-session-live-p known))
+      known)
+     ((and saved (omacs-sessions--shown-in-another-emacs-p saved))
+      (omacs-sessions--not-reopened root "Emacs"))
+     (t
+      (let* ((journal (if known
+                          (and (omacs-sessions--written-p known) (omacs-session-file known))
+                        file))
+             (held (and journal
+                        (eq (gethash journal (omacs-sessions-leases (list journal))) 'held)))
+             ;; Emacs waited for omp's answer, and timers ran meanwhile:
+             ;; another caller may have re-opened the conversation.
+             (known (omacs-sessions--session-of root file label)))
+        (cond
+         ((and known (omacs-session-live-p known))
+          known)
+         (held
+          (omacs-sessions--not-reopened root "omp"))
+         (known
+          (omacs-sessions--revive known))
+         ((not file)
+          (omacs-session-start root :label label))
+         (t
+          ;; As for a restart, the session file decides the model and
+          ;; the thinking level, not the defaults for new sessions.
+          (let ((session (omacs-session-start root :resume file :model nil
+                                              :thinking nil :label label)))
+            (omacs-session-put session :reopened-from file)
+            session))))))))
 
 (defun omacs-sessions--other-emacs-p (pid)
   "Return non-nil if the process PID is another Emacs that still runs.
@@ -623,19 +646,27 @@ after a file-less failure, start one according to `omacs-start-behavior'."
       (omacs-session-retry-start current (omacs-sessions--continue-p)))
      (t current))))
 
+(defun omacs-session-single-conversation-p (session)
+  "Return non-nil if SESSION is reserved for its current conversation.
+Set `:single-conversation' with `omacs-session-put' to make new and resume
+open a separate process rather than replace this session's conversation."
+  (and session (omacs-session-get session :single-conversation)))
+
 (defun omacs-sessions--reusable-p (session)
-  (or (omacs-session-idle-p session)
-      (and (omacs-session-live-p session)
-           (not (omacs-session-startup-ready session))
-           (not (omacs-session-stopping session))
-           (memq (omacs-session-activity session) '(starting idle)))))
+  (and (not (omacs-session-single-conversation-p session))
+       (or (omacs-session-idle-p session)
+           (and (omacs-session-live-p session)
+                (not (omacs-session-startup-ready session))
+                (not (omacs-session-stopping session))
+                (memq (omacs-session-activity session) '(starting idle))))))
 
 ;;;###autoload
 (defun omacs-new-session (&optional separate)
   "Start a new conversation for this project and show it.
-With prefix argument SEPARATE, or when the current process is busy,
-start a new process.  Otherwise reuse a live idle or starting process.
-If the current conversation is stopped, replace its displayed pair."
+With prefix argument SEPARATE, or when the current process is busy or
+reserved for one conversation, start a new process.  Otherwise reuse a
+live idle or starting process.  If the current conversation is stopped,
+replace its displayed pair."
   (interactive "P")
   (let* ((current (omacs-session-for-buffer))
          (reuse (and (not separate) (omacs-sessions--reusable-p current)))
@@ -780,7 +811,9 @@ If the current conversation is stopped, replace its displayed pair."
   (condition-case err
       (when-let* ((model (omacs-menu-read-model data (concat refusal "; choose a model: "))))
         (if (and (eq connection (omacs-session-rpc session))
-                 (equal id (omacs-session-id session)) (omacs-session-idle-p session))
+                 (equal id (omacs-session-id session))
+                 (omacs-session-idle-p session)
+                 (not (omacs-session-single-conversation-p session)))
             (omacs-sessions--switch session root row model)
           (omacs-sessions--start-saved
            root row (concat (plist-get model :provider) "/" (plist-get model :modelId)))))
@@ -820,9 +853,11 @@ If the current conversation is stopped, replace its displayed pair."
 
 (defun omacs-sessions--show-row (current root all-projects row)
   "Show ROW with the original picker context CURRENT, ROOT and ALL-PROJECTS."
-  (let ((file (plist-get row :file))
-        (session (plist-get row :session)))
+  (let* ((file (plist-get row :file))
+         (claimed (omacs-sessions--claim-open file 'picker))
+         (session (plist-get row :session)))
     (cond
+     (claimed (and (omacs-session-p claimed) claimed))
      (session
       (omacs-show-conversation session)
       session)
@@ -832,7 +867,11 @@ If the current conversation is stopped, replace its displayed pair."
             ;; Capture the connection and its session id only after startup.
             (if (omacs-session-startup-ready current)
                 (omacs-sessions--switch current root row)
-              (omacs-session-defer current (lambda () (omacs-sessions--switch current root row))))
+              (omacs-session-defer
+               current (lambda ()
+                         (if (omacs-session-single-conversation-p current)
+                             (omacs-sessions--start-saved root row)
+                           (omacs-sessions--switch current root row)))))
             (omacs-show-conversation current)
             current)
         (omacs-sessions--start-saved root row))))))
@@ -841,8 +880,9 @@ If the current conversation is stopped, replace its displayed pair."
 (defun omacs-resume (&optional all-projects)
   "Pick and show a live, stopped, or saved omp session for this project.
 With prefix argument ALL-PROJECTS, include other projects and open
-a saved choice in a separate process.  A busy process is never reused.
-Choosing a stopped conversation shows it without restarting it."
+a saved choice in a separate process.  Busy or single-conversation
+processes are never reused.  Choosing a stopped conversation shows it
+without restarting it, unless `omacs-sessions-open-functions' claims it."
   (interactive "P")
   (let* ((current (omacs-session-for-buffer))
          (root (if current (omacs-session-root current) (omacs-project-root))))
