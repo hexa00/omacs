@@ -477,6 +477,7 @@ and restore its previous configuration on leaving."
       (pump))))
 
 (defun omacs-mr--list-refresh ()
+  "Read the open merge requests from GitLab again."
   (interactive)
   (unless omacs-mr--list-reading
     (setq omacs-mr--list-error nil)
@@ -500,16 +501,19 @@ and restore its previous configuration on leaving."
           (omacs-mr-git-read-remotes repository #'read-remotes))))))
 
 (defun omacs-mr--list-toggle-drafts ()
+  "Show or hide the merge requests that GitLab marks as drafts."
   (interactive)
   (setq omacs-mr--list-hide-drafts (not omacs-mr--list-hide-drafts))
   (omacs-mr--list-redraw))
 
 (defun omacs-mr--list-toggle-mine ()
+  "Show only the merge requests that name you as reviewer or assignee, or all."
   (interactive)
   (setq omacs-mr--list-mine (not omacs-mr--list-mine))
   (omacs-mr--list-redraw))
 
 (defun omacs-mr--list-open ()
+  "Open the review of the merge request at point."
   (interactive)
   (let* ((ref (tabulated-list-get-id))
          (row (and ref (gethash ref omacs-mr--list-rows))))
@@ -518,16 +522,72 @@ and restore its previous configuration on leaving."
           (t (user-error "No merge request on this row")))))
 
 (defun omacs-mr--list-browser ()
+  "Open the merge request at point in the browser."
   (interactive)
   (let ((ref (tabulated-list-get-id)))
     (unless (plist-get ref :iid) (user-error "No merge request on this row"))
     (browse-url (omacs-mr-gitlab-mr-url ref (plist-get (gethash ref omacs-mr--list-rows) :web-url)))))
 
+(defconst omacs-mr--list-keys
+  '((nil omacs-mr-list-mode-map
+         omacs-mr--list-open omacs-mr-open omacs-mr--list-refresh omacs-mr--list-toggle-drafts
+         omacs-mr--list-toggle-mine omacs-mr--list-browser tabulated-list-sort
+         next-line previous-line omacs-mr--help quit-window))
+  "Sections of the list's help: a title, a keymap symbol and its commands.")
+
+(defconst omacs-mr--review-keys
+  '(("Move and read" omacs-mr-review-mode-map
+     omacs-mr--next omacs-mr--previous omacs-mr--return omacs-mr--diff-issue omacs-mr--diff-all
+     omacs-mr--browse)
+    ("Decide" omacs-mr-review-mode-map
+     omacs-mr--skip omacs-mr--comment omacs-mr--comments omacs-mr--edit omacs-mr--drop omacs-mr--ask)
+    ("Preview, then send from the preview" omacs-mr-review-mode-map
+     omacs-mr--preview-one omacs-mr--preview-all)
+    ("In the preview" omacs-mr-preview-mode-map
+     omacs-mr--send omacs-mr--cancel-send omacs-mr--preview-next omacs-mr--preview-prev
+     omacs-mr--preview-return omacs-mr--preview-edit omacs-mr--preview-skip omacs-mr--preview-refresh
+     omacs-mr--preview-close)
+    ("In the comment editor" omacs-mr-comment-mode-map
+     omacs-mr--editor-store omacs-mr--editor-abandon)
+    ("Rounds and changes" omacs-mr-review-mode-map
+     omacs-mr--round omacs-mr--update omacs-mr--refresh)
+    ("Leave" omacs-mr-review-mode-map
+     omacs-mr--leave omacs-mr--end omacs-mr--help))
+  "Sections of the review's help: a title, a keymap symbol and its commands.")
+
+(defun omacs-mr--help-keys (command map)
+  "Describe the keys of COMMAND in MAP.
+Leave out remappings, mouse events and keys under `omacs-command-map'."
+  (let ((keys (cl-remove-if (lambda (key)
+                              (let ((event (aref key 0)))
+                                (or (eq event 'remap)
+                                    (mouse-event-p event)
+                                    (and (> (length key) 1)
+                                         (eq (indirect-function (lookup-key map (substring key 0 -1)))
+                                             omacs-command-map)))))
+                            (where-is-internal command (list map)))))
+    (if keys
+        (mapconcat #'key-description keys ", ")
+      (format "M-x %s" command))))
+
+(defun omacs-mr--help-summary (command)
+  "Return the first line of COMMAND's documentation."
+  (car (split-string (or (documentation command t) "Not documented.") "\n")))
+
 (defun omacs-mr--help ()
-  "Show the keys of the merge request list or of the review document."
+  "Show what each key of the merge request list or of the review does."
   (interactive)
-  (describe-keymap (if (derived-mode-p 'omacs-mr-list-mode) 'omacs-mr-list-mode-map
-                     'omacs-mr-review-mode-map)))
+  (let ((sections (if (derived-mode-p 'omacs-mr-list-mode) omacs-mr--list-keys omacs-mr--review-keys)))
+    (with-help-window (help-buffer)
+      (with-current-buffer standard-output
+        (pcase-dolist (`(,title ,map . ,commands) sections)
+          (when title
+            (insert (propertize title 'face 'bold) "\n"))
+          (dolist (command commands)
+            (insert (format "  %-9s %s\n"
+                            (omacs-mr--help-keys command (symbol-value map))
+                            (omacs-mr--help-summary command))))
+          (insert "\n"))))))
 
 (defvar-keymap omacs-mr-list-mode-map
   :doc "Keys for the merge request list."
@@ -1307,10 +1367,12 @@ Session commands in a review's own buffers then find the review's session."
           (omacs-mr--visit-place review next token))))))
 
 (defun omacs-mr--next ()
+  "Go to the next issue and show its lines in the code window."
   (interactive)
   (omacs-mr--walk 1))
 
 (defun omacs-mr--previous ()
+  "Go to the previous issue and show its lines in the code window."
   (interactive)
   (omacs-mr--walk -1))
 
@@ -1432,11 +1494,13 @@ Session commands in a review's own buffers then find the review's session."
     t))
 
 (defun omacs-mr--follow-mouse (event)
+  "Follow the code location, thread or link at the click EVENT."
   (interactive "e")
   (mouse-set-point event)
   (when omacs-mr-review-mode (omacs-mr--follow-link)))
 
 (defun omacs-mr--return ()
+  "Visit the issue's lines, or follow the code location, thread or link at point."
   (interactive)
   (unless (omacs-mr--follow-link)
     (let* ((review (omacs-mr--current-review))
@@ -1483,10 +1547,12 @@ Session commands in a review's own buffers then find the review's session."
        (t (build nil))))))
 
 (defun omacs-mr--diff-disabled ()
+  "Refuse a command that would change files from the read-only diff."
   (interactive)
   (user-error "This diff is read-only"))
 
 (defun omacs-mr--diff-source ()
+  "Visit the worktree line of the diff line at point."
   (interactive)
   (let ((place (get-text-property (line-beginning-position) 'omacs-mr-place)))
     (unless place (user-error "No new line at point"))
@@ -1573,6 +1639,7 @@ Session commands in a review's own buffers then find the review's session."
               (set-window-point window (with-current-buffer buffer (point)))))))))))
 
 (defun omacs-mr--diff-issue ()
+  "Show the diff of the merge request at the hunk of the issue."
   (interactive)
   (let ((issue (omacs-mr--current-issue (omacs-mr--current-review))))
     (unless (and (omacs-mr--place issue) (not (memq (plist-get issue :placed) '(moved no))))
@@ -1580,6 +1647,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-mr--diff issue)))
 
 (defun omacs-mr--diff-all ()
+  "Show the diff of the whole merge request."
   (interactive)
   (omacs-mr--diff))
 
@@ -1612,11 +1680,13 @@ Session commands in a review's own buffers then find the review's session."
   (omacs-mr--changed review))
 
 (defun omacs-mr--skip ()
+  "Skip the issue; on a skipped issue, take the skip back."
   (interactive)
   (let ((review (omacs-mr--current-review)))
     (omacs-mr--skip-issue review (omacs-mr--current-issue review))))
 
 (defun omacs-mr--drop ()
+  "Drop the comment of a DRAFT issue, after a question."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (issue (omacs-mr--current-issue review))
@@ -1653,6 +1723,8 @@ Session commands in a review's own buffers then find the review's session."
               (omacs-mr-agent-request-comment ref id instruction)))))))))
 
 (defun omacs-mr--comment (prefix)
+  "Have the review agent write a comment for the issue.
+With PREFIX, ask for an instruction that goes with the request."
   (interactive "P")
   (let* ((review (omacs-mr--current-review))
          (issue (omacs-mr--current-issue review)))
@@ -1662,6 +1734,7 @@ Session commands in a review's own buffers then find the review's session."
                               (and prefix (read-string "Instruction for the comment: ")))))
 
 (defun omacs-mr--comments ()
+  "Have the review agent write comments for every OPEN issue."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (open (cl-remove-if-not (lambda (item) (eq (plist-get item :state) 'OPEN))
@@ -1670,6 +1743,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-mr--queue-comments review open nil)))
 
 (defun omacs-mr--ask ()
+  "Put a reference to the issue into the composer and go there."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (id (plist-get (omacs-mr--current-issue review) :id))
@@ -1680,6 +1754,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-composer-insert session (concat id " "))))
 
 (defun omacs-mr--browse ()
+  "Open the merge request in the browser; on a SENT issue, its thread."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (data (omacs-mr--document review))
@@ -1786,6 +1861,7 @@ Session commands in a review's own buffers then find the review's session."
           (assoc-delete-all omacs-mr--editor-id (omacs-mr--review-editors omacs-mr--current)))))
 
 (defun omacs-mr--editor-store ()
+  "Store the comment and close the editor."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (id omacs-mr--editor-id)
@@ -1799,6 +1875,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-mr--redraw-previews review)))
 
 (defun omacs-mr--editor-abandon ()
+  "Close the editor without storing the comment."
   (interactive)
   (set-buffer-modified-p nil)
   (omacs-close-auxiliary (current-buffer)))
@@ -1857,6 +1934,7 @@ Session commands in a review's own buffers then find the review's session."
                  (force-mode-line-update))))))))))
 
 (defun omacs-mr--edit ()
+  "Edit the issue's comment; on an OPEN issue, write it yourself."
   (interactive)
   (let ((review (omacs-mr--current-review)))
     (omacs-mr--edit-issue review (omacs-mr--current-issue review))))
@@ -2208,6 +2286,7 @@ Session commands in a review's own buffers then find the review's session."
       (omacs-mr--preview-redraw buffer))))
 
 (defun omacs-mr--preview-refresh ()
+  "Draw the preview again and read the pending draft notes from GitLab."
   (interactive)
   (omacs-mr--preview-redraw (current-buffer) t))
 
@@ -2228,6 +2307,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-mr--preview-redraw buffer t)))
 
 (defun omacs-mr--preview-one ()
+  "Preview the issue's comment and where GitLab will place it."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (issue (omacs-mr--current-issue review)))
@@ -2235,6 +2315,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-mr--preview-show review (plist-get issue :id) t)))
 
 (defun omacs-mr--preview-all ()
+  "Preview the DRAFT comments, all or those in the region."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (data (omacs-mr--document review))
@@ -2252,12 +2333,14 @@ Session commands in a review's own buffers then find the review's session."
         (user-error "The issue is gone · g redraws the preview"))))
 
 (defun omacs-mr--preview-next ()
+  "Go to the next comment."
   (interactive)
   (goto-char (or (and (< (point) (point-max))
                       (text-property-any (1+ (point)) (point-max) 'omacs-mr-comment-start t))
                  (point))))
 
 (defun omacs-mr--preview-prev ()
+  "Go to the previous comment."
   (interactive)
   (let ((start (point)) (position (point-min)) last)
     (while (and (< position start) (setq position (text-property-any position start 'omacs-mr-comment-start t)))
@@ -2265,6 +2348,7 @@ Session commands in a review's own buffers then find the review's session."
     (when last (goto-char last))))
 
 (defun omacs-mr--preview-return ()
+  "Go to the comment's issue in the review document."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (begin (plist-get (omacs-mr--preview-issue) :begin))
@@ -2277,10 +2361,12 @@ Session commands in a review's own buffers then find the review's session."
     (org-fold-show-subtree)))
 
 (defun omacs-mr--preview-edit ()
+  "Edit the comment at point."
   (interactive)
   (omacs-mr--edit-issue (omacs-mr--current-review) (omacs-mr--preview-issue)))
 
 (defun omacs-mr--preview-skip ()
+  "Skip the comment's issue and take it out of the preview."
   (interactive)
   (let ((issue (omacs-mr--preview-issue)))
     (unless (eq (plist-get issue :state) 'DRAFT)
@@ -2291,6 +2377,7 @@ Session commands in a review's own buffers then find the review's session."
   (omacs-mr--preview-redraw (current-buffer)))
 
 (defun omacs-mr--preview-close ()
+  "Close the preview."
   (interactive)
   (if (omacs-mr--preview-single omacs-mr--preview) (omacs-close-auxiliary (current-buffer))
     (quit-window)))
@@ -2471,6 +2558,7 @@ Session commands in a review's own buffers then find the review's session."
       (omacs-mr--changed review))))
 
 (defun omacs-mr--send ()
+  "Send the comments the preview shows to GitLab, after a question."
   (interactive)
   (let* ((preview omacs-mr--preview)
          (review (omacs-mr--current-review))
@@ -2505,6 +2593,7 @@ Session commands in a review's own buffers then find the review's session."
                                   (apply-partially #'omacs-mr--send-event review send))))))
 
 (defun omacs-mr--cancel-send ()
+  "Stop the running send before it publishes."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (send (omacs-mr--review-send review)))
@@ -2538,6 +2627,7 @@ Session commands in a review's own buffers then find the review's session."
 ;;; Refresh, review rounds and bringing the worktree up to date
 
 (defun omacs-mr--refresh ()
+  "Read the file, the merge request and its threads again, and restore the windows."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (ref (omacs-mr--review-ref review))
@@ -2576,6 +2666,7 @@ Session commands in a review's own buffers then find the review's session."
               collect (match-string 1 row)))))
 
 (defun omacs-mr--round ()
+  "Start a review round: the first one, or another after changes."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (ref (omacs-mr--review-ref review))
@@ -2722,6 +2813,7 @@ Session commands in a review's own buffers then find the review's session."
     (omacs-mr--threads review)))
 
 (defun omacs-mr--update ()
+  "Bring the worktree to the head of the merge request."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (ref (omacs-mr--review-ref review))
@@ -2839,6 +2931,7 @@ Session commands in a review's own buffers then find the review's session."
 ;;; Leaving and removing a worktree
 
 (defun omacs-mr--leave ()
+  "Leave the review; its session keeps running."
   (interactive)
   (omacs-mr--display (omacs-mr--current-review) 'leave))
 
@@ -2901,6 +2994,7 @@ Session commands in a review's own buffers then find the review's session."
         (if inventory (inspect inventory) (omacs-mr-git-look-removal record #'inspect))))))
 
 (defun omacs-mr--end ()
+  "End the review."
   (interactive)
   (let* ((review (omacs-mr--current-review))
          (ref (omacs-mr--review-ref review))
