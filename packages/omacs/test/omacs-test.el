@@ -51,6 +51,16 @@
   "Temporary project directory in the current replay test.")
 (defvar omacs-test--received-file nil)
 
+;; Callbacks that outlive a test's own let-binding of these (sentinels,
+;; timers) must never reach the user's review store or state.
+(defvar omacs-mr-directory)
+(defvar omacs-mr-state-directory)
+(defconst omacs-test--mr-root (make-temp-file "omacs-test-mr-" t))
+(setq omacs-mr-directory (expand-file-name "reviews/" omacs-test--mr-root)
+      omacs-mr-state-directory (expand-file-name "state/" omacs-test--mr-root))
+(add-hook 'kill-emacs-hook
+          (lambda () (delete-directory omacs-test--mr-root t)))
+
 (defun omacs-test-wait-until (predicate &optional timeout)
   "Wait up to TIMEOUT seconds for PREDICATE and return its non-nil value.
 TIMEOUT defaults to five seconds.  Return nil if the deadline expires."
