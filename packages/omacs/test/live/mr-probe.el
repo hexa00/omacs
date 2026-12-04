@@ -134,6 +134,11 @@
                       (omacs-session-id omacs-buffer-session))
        "cards" (when (eq kind 'transcript) (omacs-live-mr--cards))
        "rows" (when (eq major-mode 'omacs-mr-list-mode) (omacs-live-mr--rows))
+       "repository" (bound-and-true-p omacs-mr--list-repository)
+       "columns" (when (derived-mode-p 'omacs-mr-list-mode)
+                   (vconcat (mapcar #'car tabulated-list-format)))
+       "read-at" (when (bound-and-true-p omacs-mr--list-time)
+                   (float-time omacs-mr--list-time))
        "reading" (and (bound-and-true-p omacs-mr--list-reading) t)
        "entries" (when (bound-and-true-p omacs-mr--preview)
                     (vconcat
@@ -176,7 +181,11 @@
                              (buffer-substring-no-properties (point) (point-max))))
      "mini" (when mini (with-current-buffer (window-buffer mini)
                          (omacs-live-mr--object "prompt" (minibuffer-prompt)
-                                               "text" (minibuffer-contents-no-properties))))
+                                               "text" (minibuffer-contents-no-properties)
+                                               "candidates" (when (and minibuffer-completion-table
+                                                                        (string-prefix-p "Merge request" (minibuffer-prompt)))
+                                                              (vconcat (all-completions "" minibuffer-completion-table
+                                                                                        minibuffer-completion-predicate))))))
      "windows" (vconcat (mapcar #'omacs-live-mr--buffer (window-list nil 'nomini)))
      "sessions" (vconcat (mapcar #'omacs-live-mr--session (omacs-sessions t))))))
 

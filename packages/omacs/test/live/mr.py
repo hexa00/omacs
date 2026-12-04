@@ -467,12 +467,26 @@ class Acceptance:
         clone = self.fx.projects[mr.project].reviewer_clone
         return clone.with_name(f'{clone.name}-mr-{mr.iid}')
 
-    def listing(self):
+    def listing(self, clone, *, from_directory=None):
+        state = self.frame.state()
+        if matching(state, 'document') and matching(state, 'code'):
+            self.frame.select('code')
+        self.visit((from_directory or clone) / 'invoice.py')
         commands = self.frame.state()['commands']
         self.frame.keys('C-c j v')
-        return self.frame.wait(lambda s: s['commands'] > commands and chosen(s)['mode'] == 'omacs-mr-list-mode'
-                               and chosen(s)['rows'] and not chosen(s)['reading'],
-                               'C-c j v did not finish listing the fixture MRs', 35)
+        state = self.frame.wait(lambda s: s['commands'] > commands and
+                                chosen(s)['mode'] == 'omacs-mr-list-mode' and
+                                chosen(s)['repository'] == str(clone.resolve()) and
+                                chosen(s)['read-at'] and not chosen(s)['reading'],
+                                f'C-c j v did not finish listing {clone.name}', 35)
+        window = chosen(state)
+        expect(window['buffer'] == f'*omacs-mr: {clone.name}*', f'Unexpected list buffer: {window["buffer"]}')
+        expect(window['columns'] == ['MR', 'Title', 'Author', 'Updated', 'Status', 'Notes', 'Review'],
+               f'Unexpected list columns: {window["columns"]}')
+        return state
+
+    def list_project(self, key):
+        return self.listing(self.fx.projects[self.fx.mrs[key].project].reviewer_clone)
 
     def rows(self, state):
         return {(r['ref']['project'], r['ref'].get('iid')): r['cells'] for r in chosen(state)['rows'] or ()}
@@ -491,7 +505,7 @@ class Acceptance:
         return view
 
     def open_key(self, key=PRIMARY, pair=True):
-        self.listing()
+        self.list_project(key)
         self.at_row(key)
         self.frame.keys('RET')
         return self.opened(key, pair)
@@ -679,18 +693,40 @@ class Acceptance:
         expect(self.git(self.tree(key), 'rev-parse', 'HEAD') == head, f'{key}: checkout did not reach {head}')
 
     def step_01(self):
-        state = self.listing()
-        rows = self.rows(state)
-        expected = {self.ref(k) for k in self.fx.mrs}
-        expect(set(rows) == expected, f'Wrong rows: expected {sorted(expected)!r}, got {rows!r}')
+        alpha = self.fx.projects['alpha'].reviewer_clone
+        beta = self.fx.projects['beta'].reviewer_clone
+        state = self.listing(alpha)
+        window = chosen(state)
+        expected = {self.ref(k) for k, mr in self.fx.mrs.items() if mr.project == 'alpha'}
+        expect(set(self.rows(state)) == expected, f'Wrong Alpha rows: {self.rows(state)!r}')
+        header = f'{self.fx.address} as {fixture.REVIEWER} · {self.ref(PRIMARY)[0]} · {len(expected)} open'
+        expect(window['header'].startswith(header), f'Unexpected Alpha account header: {window["header"]}')
         self.frame.keys('t')
         hidden = self.frame.wait(lambda s: set(self.rows(s)) == expected - {self.ref('draft')},
-                                 't did not hide only the draft MR')
+                                 't did not hide only the Alpha draft')
         self.frame.keys('m')
-        mine = self.frame.wait(lambda s: set(self.rows(s)) == {self.ref('assigned')}, 'm did not keep only assigned MR')
+        mine = self.frame.wait(lambda s: set(self.rows(s)) == {self.ref('collision')},
+                              'm did not keep only the Alpha MR naming the reviewer')
+        state = self.listing(beta)
+        beta_window = chosen(state)
+        expect(set(self.rows(state)) == {self.ref('assigned')}, f'Wrong Beta rows: {self.rows(state)!r}')
+        header = f'{self.fx.address} as {fixture.REVIEWER} · {self.ref("assigned")[0]} · 1 open'
+        expect(beta_window['header'].startswith(header) and 'drafts hidden' not in beta_window['header']
+               and 'assigned to me' not in beta_window['header'], f'Unexpected Beta header: {beta_window["header"]}')
+        state = self.listing(alpha)
+        expect(set(self.rows(state)) == {self.ref('collision')}, 'Alpha filters did not survive switching lists')
         self.frame.keys('m t')
-        self.frame.wait(lambda s: set(self.rows(s)) == expected, 'Could not clear list filters')
-        self.note('list and filters', all=rows_to_json(rows), hidden=chosen(hidden)['rows'], mine=chosen(mine)['rows'])
+        self.frame.wait(lambda s: set(self.rows(s)) == expected, 'Could not clear Alpha list filters')
+        off_host = chosen(self.listing(self.fx.other_clone))
+        rows = off_host['rows']
+        expect(len(rows) == 1 and rows[0]['ref'].get('iid') is None
+               and f'No remote on omacs-mr-hosts ({self.fx.address}); remote hosts: elsewhere.invalid' in rows[0]['cells'][1],
+               f'Unexpected row for the unlisted host: {rows!r}')
+        self.visit(self.scratch)
+        outside = self.frame.action_message('C-c j v', r'local Git repository.*C-c j V')
+        expect(chosen(self.frame.state())['file'] == str(self.scratch), 'List replaced the file outside a repository')
+        self.note('repository lists and filters', alpha=window, hidden=chosen(hidden)['rows'],
+                  mine=chosen(mine)['rows'], beta=beta_window, unlisted_host=off_host, outside=outside)
         doctor_init = self.root / 'doctor.el'
         doctor_init.write_text('''(setq omacs-mr-hosts (list (getenv "OMACS_LIVE_MR_HOST"))
                    omacs-mr-repository-roots (list (getenv "OMACS_LIVE_MR_REPOSITORIES"))
@@ -707,8 +743,7 @@ class Acceptance:
         expect(self.fx.glab_version in report and self.fx.gitlab_version in report
                and '3 repositories scanned, 2 on configured hosts, 2 resolved by glab' in report,
                'Doom doctor did not report the fixture glab version, GitLab version and 3/2/2 scan')
-        expect(f'as {fixture.REVIEWER}' in chosen(state)['header'], 'List header lacks the reviewer account')
-        return f'{len(rows)} open MRs; t hid draft, m kept assigned MR; doctor reported 3/2/2'
+        return f'Alpha: {len(expected)} open MRs, t hid the draft, m kept the reviewer MR; Beta: 1 MR; unlisted host and no-repo refusal; doctor 3/2/2'
 
     def step_02(self):
         state = self.open_key()
@@ -739,7 +774,7 @@ class Acceptance:
         session = self.wait_review(lambda s: s['session'] and s['session']['initialized'] and s['session']['id'],
                                    'The initial review session did not initialize')['session']['id']
         for reference in (f'{self.ref(PRIMARY)[0]}!{self.ref(PRIMARY)[1]}', self.fx.mrs[PRIMARY].url):
-            self.listing()
+            self.list_project(PRIMARY)
             self.open_ref(reference)
             state = self.opened()
             expect(state['workspace'] == data['label'] and self.review()['session']['id'] == session,
@@ -943,7 +978,7 @@ class Acceptance:
         count = self.sent(before, preview)
         self.close_preview()
         sent = sum(i['state'] == 'SENT' for i in self.issues())
-        self.listing()
+        self.list_project(PRIMARY)
         self.frame.wait(lambda s: f'{sent} sent' in self.rows(s).get(self.ref(PRIMARY), [''])[-1],
                         f'List row did not count {sent} sent comments')
         return f'{count} new threads at previewed positions, no reviewer drafts, {sent} sent in list row'
@@ -1025,10 +1060,11 @@ class Acceptance:
         # endpoint, and Doom's list deliberately does not poll in this run.
         fixture.await_list_head(self.fx, head)
         self.note('reviewer API list shows the pushed head', head=head)
-        self.listing()
+        self.listing(self.fx.projects['alpha'].reviewer_clone, from_directory=self.tree())
         state = self.frame.wait(lambda s: 'changed' in self.rows(s).get(self.ref(PRIMARY), [''])[-1],
                                 'List row did not report changed')
-        self.note('changed row', row=self.rows(state)[self.ref(PRIMARY)], update=self.update)
+        self.note('changed row from the review worktree', buffer=chosen(state)['buffer'],
+                  row=self.rows(state)[self.ref(PRIMARY)], update=self.update)
         self.ensure_open()
         preview = self.preview()
         expect(moved in {e['id'] for e in preview['entries']}, 'Stale V did not show the remaining comment')
@@ -1174,7 +1210,7 @@ class Acceptance:
         return 'Second MR acquired its own worktree while original git status stayed in the same conflicted rebase'
 
     def step_20(self):
-        self.listing()
+        self.list_project('fork')
         self.at_row('fork')
         self.frame.keys('RET')
         self.frame.question('comes from a fork')
@@ -1188,7 +1224,7 @@ class Acceptance:
         branch = f'mr/{self.fx.mrs["collision"].iid}'
         expect(self.git(self.tree('collision'), 'branch', '--show-current') == branch
                and f'branch {branch}' in matching(state, 'document')['header'], 'Branch collision not shown as mr/IID')
-        self.listing()
+        self.list_project('agent')
         self.at_row('agent')
         self.frame.keys('RET')
         self.frame.confirm(r'changes.*\.omp/agents/review-agent\.md', yes=False)
@@ -1303,7 +1339,8 @@ class Acceptance:
         expect(caches and all(name in prompt for name in caches), f'Q did not name the reviewer cache files {caches}')
         until(lambda: not path.exists(), 'Q did not remove the worktree', 25)
         clone = self.fx.projects['alpha'].reviewer_clone
-        expect(not self.git(clone, 'branch', '--list', branch), 'Q left behind the review branch')
+        # The branch is deleted by a separate git process after worktree removal.
+        until(lambda: not self.git(clone, 'branch', '--list', branch), 'Q left behind the review branch', 25)
         self.frame.wait(lambda s: label not in s['workspaces'], 'Q left the review workspace open')
         self.visit(Path(self.review()['file']))
         self.frame.keys('D')
@@ -1356,13 +1393,23 @@ class Acceptance:
         return 'Real author thread and issue explanation remained inert; archive-like title literal; -Q applied no locals'
 
     def step_25(self):
-        self.listing()
+        # Keep both lists live so the completion check can catch cross-repo leakage.
+        self.list_project('assigned')
+        state = self.list_project('second')
         self.at_row('collision')
+        self.frame.keys('o')
+        mini = self.frame.mini(r'^Merge request')
+        expected = {f'{project}!{iid}' for project, iid in self.rows(state) if iid}
+        beta = self.ref('assigned')[0] + '!'
+        candidates = mini['candidates']
+        expect(set(candidates) == expected and not any(item.startswith(beta) for item in candidates),
+               f'Expected only Alpha completions, got {candidates!r}')
+        self.note('repository-scoped MR completions', candidates=candidates)
         # Vertico RET accepts the selected suggestion, not unmatched text.
-        self.open_ref(f'!{self.fx.mrs["second"].iid}', keys='o', exit_key='M-RET')
+        self.frame.answer(r'^Merge request', f'!{self.fx.mrs["second"].iid}', exit_key='M-RET')
         view = self.opened('second')
         expect(view['workspace'] == self.review('second')['doc']['label'], 'o !IID chose the wrong project')
-        return f'o !{self.fx.mrs["second"].iid} resolved to {self.ref("second")[0]} from the alpha row'
+        return f'o !{self.fx.mrs["second"].iid} opened {self.ref("second")[0]}; completion offered only Alpha MRs'
 
     def step_26(self):
         key = 'second'
@@ -1476,10 +1523,6 @@ class Acceptance:
             row = self.results[number] = dict(outcome=outcome, detail=detail, seconds=time.monotonic() - start, cost=cost)
             self.note('step result', **row)
             print(f'{number:02d} {outcome}: {label} — {redact(detail)}', flush=True)
-
-
-def rows_to_json(rows):
-    return [{'project': project, 'iid': iid, 'cells': cells} for (project, iid), cells in rows.items()]
 
 
 def parse_steps(value):

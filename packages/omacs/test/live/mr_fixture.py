@@ -474,7 +474,7 @@ def _seed(directory, address, tokens, user_ids, repository_root):
                    'description': ('Provide examples for invoice totals and reserving inventory. '
                                    'Amounts are integer cents, and reserving all stock is supported.'
                                    if plant else title + '.')}
-        if key == 'assigned':
+        if key in ('collision', 'assigned'):
             payload['reviewer_ids'] = [user_ids['reviewer']]
         if source != target:
             payload['target_project_id'] = projects[target].id
