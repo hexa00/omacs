@@ -1,380 +1,81 @@
 #+title: :tools omacs
 
-This module integrates omacs, the Emacs frontend for
-[[https://github.com/can1357/oh-my-pi][oh-my-pi]], with Doom. It installs omacs
-from this checkout, uses Doom's project root (or the buffer's directory outside
-a project), and puts the lazily loaded command map on the non-Evil leader at
-=C-c j=.
+* Description
 
-* Setup
-The supplied =init.el= enables =:tools omacs= without Evil. Run =bin/setup= to
-install the pinned Doom version, then start Emacs as
-usual. On another machine, =git pull= followed by =bin/setup= syncs Doom and
-rebuilds the local omacs package when its source changes.
+=:tools omacs= installs =omacs= from =packages/omacs= in this checkout and
+integrates it with Doom. The package recipe resolves the directory relative
+to the module and tracks changes to its top-level Lisp files for rebuilds.
+See [[file:../../../README.md][README.md]] for workflows, keys, and options.
 
-If you run Doom directly, =doom sync= picks up module changes and rebuilds
-the linked omacs package when its source changes, including new files and
-autoloads. Ordinary edits to linked source are also picked up on restart.
+** Module flags
 
-The module requires Emacs 30.1 or newer with libxml2 and omp 19.1.0 or newer on
-=PATH=. Run =doom doctor= to check this and the availability of =git= and =diff=.
-The doctor runs =omp --version= and checks the scheduler when available;
-it does not start an agent.
-On a first terminal install Doom asks whether to record the shell environment
-for desktop launches. =OMACS_SETUP_NO_ENV=1= and noninteractive installs skip
-the question. To record it later, run =doom sync --env= from a clean login
-shell. You can also set =omacs-omp-program= to an absolute path in =local.el=;
-the doctor checks =PATH=, not that setting.
+This module has no flags.
 
-* Use
-=C-c j c= opens the project conversation, selects its composer from a code
-window, or hides it when pressed inside. =C-c j C= puts the pair in the
-selected window. =C-c l= opens the same command map in omacs modes. Use
-=C-c j .= for the menu, =C-c j l= for changed files, =C-c j d= for review,
-=C-c j h= for the session tree, =C-c j o= for the todo editor, =C-c j s= for
-scheduled tasks, =C-c j RET= to answer a request, and =C-c j k= to interrupt.
-=A= in the menu lists the session's model and the model of every omp role
-(=default=, =smol=, =task=, the agent roles): =RET= chooses a model and
-thinking level, =t= the thinking level alone, =k= removes a role's configured
-model. Role changes are saved in omp's global =config.yml= and apply to every
-running omp.
+* Installation
 
-Emacs resumes the Doom session it was left with: the files and windows, and
-the conversations in them, each with its history. This repository's
-=config.el= does it by running "Reload last session" (=C-c q l=) when Emacs
-starts. An Emacs or a client that is asked for a file or a directory shows
-that only. A daemon resumes the session in the first client frame that is
-asked for nothing. To start empty, put =(setq my/session-auto-resume nil)=
-in =local.el=; =C-c q l= still reloads the session by hand.
-
-Doom saves the session when Emacs is left. An Emacs that has not resumed the
-saved session, such as one that was started on a file, leaves it as it is;
-=C-c q s= saves by hand. With two Emacs, the saved session is that of the
-one left last.
-
-A saved Doom session keeps its conversations. Resuming it brings each one
-back with its history, and shows the transcript and the composer where they
-were, beside the files. A conversation that was hidden comes back hidden.
-One that was stopped with =C-c j x= before Emacs was left is not in the
-saved session; one that is stopped later is started again by the reload. A
-conversation that another Emacs shows, or that another omp has taken up
-meanwhile, is not started, and the echo area says so. The text of a draft
-that Emacs was left with is not saved.
-
-When the saved session lacks the conversation that was shown last, omacs
-re-opens that one itself (=omacs-reopen-last-session=, which =config.el=
-sets from the same flag), and puts the cursor in its composer unless a file
-has it.
-
-In popup layouts, =C-x o= stays in code windows or exits the conversation;
-=C-x p= enters the transcript and cycles between the transcript and composer.
-=C-x 1= in code closes other code windows and leaves the conversation alone.
-Inside the conversation it shows both views alone; =C-c j c= then returns to
-code. Doom's =C-`= toggles popups, including both views (=M-x +popup/toggle=
-also works when a terminal does not report the key). If a view was raised or
-closed on its own, =C-c j c= repairs the pair.
-
-Click a file reference in the transcript, or press =RET= on it, to open
-the file at the referenced line in a code window. Existing project files
-can be referenced as =src/file.el:42= or =src/file.el#L42=, either inline
-or as the target of a Markdown link. Ranges (=src/file.el:42-50=,
-=src/file.el#L42-L50=, or =src/file.el#L42-50=) open at their first line.
-
-The =config.el= of this repository, not the module, binds =C-c= with an arrow
-key: it selects the window in the direction of the arrow, and the transcript
-and the composer count as windows. In Markdown and Org buffers these keys
-replace the modes' own =C-c= arrow keys.
-
-=RET= sends from the composer, =C-j= inserts a newline, and =S-RET=,
-=C-RET=, or =M-RET= queues a follow-up. When there is an active operation,
-=C-g= in the composer or transcript interrupts it unless a region or a
-more specific quit handler is active. It does not interrupt in code buffers.
-Set =omacs-quit-interrupts= to nil to keep ordinary quit everywhere.
-
-The composer has no line numbers or end-of-buffer fringe tildes. To turn on
-line numbers in the current composer, use =M-x display-line-numbers-mode=.
-To enable them for every composer, put this in =local.el=:
-
-#+begin_src emacs-lisp
-(add-hook 'omacs-composer-mode-hook
-          (lambda () (display-line-numbers-mode 1))
-          90)
-#+end_src
-
-* Scheduled tasks
-A separate, headless Emacs daemon runs omp tasks on a schedule, even when
-your interactive Emacs is closed. Definitions and results are Org files;
-the task list shows what is due, running, and finished.
-
-** Setup
-Run =doom sync= once to pick up the scheduler's files and autoloads, then
-restart Emacs and run =M-x omacs-sched-install-service=. This creates the
-store and installs, enables, and starts the systemd user service. To keep
-it running while logged out, enable lingering with
-=loginctl enable-linger "$USER"=.
-
-Use =systemctl --user status omacs-sched= to check the service and
-=journalctl --user -u omacs-sched= to read its log. =doom doctor= also
-checks the service and its configuration. =systemctl --user stop= and
-=restart= first ask the daemon to stop its runs; they end =interrupted=
-with the text received so far.
-
-** Task list and view
-=C-c j s= opens the task list in the selected window.
-
-| Key      | Task list action |
-|----------+------------------|
-| =c=      | Create a task. |
-| =e=      | Edit the task at point. |
-| =RET=    | View the definition and its runs. |
-| =r=      | Run now, even if manual, disabled, or suspended. |
-| =k=      | Confirm and abort the run, or remove the queued task. |
-| =t=      | Enable or disable the task. |
-| =d=      | Confirm deletion of the definition and its runs on this host. |
-| =o=      | Open the newest finished run's conversation in omacs. |
-| =g=      | Read the store again. |
-| =s=      | Sort by the column at point. |
-| =n=, =p= | Move to the next or previous line. |
-| =?=      | Show the list keys. |
-| =q=      | Bury the list without affecting the scheduler. |
-
-The read-only view updates while a run is in progress.
-
-| Key           | Task view action |
-|---------------+------------------|
-| =TAB=, =S-TAB= | Fold with Org. |
-| =n=, =p=      | Move to the next or previous run. |
-| =e=           | Edit the definition. |
-| =r=, =k=      | Run now or abort the current run. |
-| =d=           | Confirm deletion of the task and return to the list. |
-| =C-c C-c=     | Ask before running a source block; refuse one with header arguments; otherwise do nothing. |
-| =o=           | Open the conversation of the run at point. |
-| =f=           | Visit the file of the run at point. |
-| =g=           | Refresh the view. |
-| =q=           | Return to the list. |
-
-=c= asks for a title, a model and the model's thinking level. The level
-is written after the model, as omp reads it:
-=openai-codex/gpt-6.2-sol:high=. =default= writes none, and omp uses its
-own setting. If omp's model list is still loading, =c= waits for it, ten
-seconds at most.
-
-In the editor, =C-c C-c= validates and saves, shows the next three slots,
-and returns to the list. =C-c C-k= abandons the edit; =C-c C-s= opens
-the schedule helper. =C-c C-t= asks for the thinking level of the model
-on the current line, or of =MODEL= from anywhere else.
-
-** Options
-| Option                         | Default                      | Meaning |
-|--------------------------------+------------------------------+---------|
-| =omacs-sched-directory=        | =~/org/sched-tasks/=          | Store; this repository sets =~/src/org/sched-tasks/=. |
-| =omacs-sched-state-directory=  | =~/.local/state/omacs-sched/= | Sessions, heartbeat, and generated files for this host. |
-| =omacs-sched-host=             | System name before first dot | Host name in run files and =HOST=. |
-| =omacs-sched-omp-program=      | =nil=                        | omp executable; =nil= uses =omacs-omp-program= at service install. |
-| =omacs-sched-omp-extra-args=   | =nil=                        | Extra arguments from the allowlist in design section 9.1. |
-| =omacs-sched-max-parallel=     | =4=                          | Maximum simultaneous runs. |
-| =omacs-sched-late-limit=       | =300=                        | Seconds before an unhandled slot counts as missed. |
-| =omacs-sched-daily-budget=     | =10.00=                      | Recorded daily spend that blocks new scheduled runs on this host, in US dollars; =nil= disables it. |
-| =omacs-sched-suspend-after=    | =3=                          | Consecutive failed, timed-out, or over-budget scheduled runs before suspension; =nil= disables it. |
-| =omacs-sched-flush-interval=   | =0.25=                       | Seconds between appends to a live run file. |
-| =omacs-sched-keep-runs=        | =30=                         | Target number of finished runs to keep per task and host. |
-| =omacs-sched-instructions=     | Design section 9.4           | Text appended to the system prompt for every run. |
-| =omacs-sched-default-model=    | =nil=                        | Model offered for a new task; =nil= offers the last one used. |
-| =omacs-sched-default-thinking= | =nil=                        | Thinking level offered for a new task's model; =nil= offers the last one used. |
-| =omacs-sched-default-approval= | =yolo=                       | Approval setting in a new task. |
-| =omacs-sched-default-max-time= | =30m=                        | Time limit in a new task. |
-| =omacs-sched-default-max-cost= | =1.00=                       | Cost limit in a new task. |
-
-After changing a daemon option (through =omacs-sched-instructions= in the
-table), run =M-x omacs-sched-install-service= again to apply it. The daemon
-loads the package's files when it starts: after an update of the package,
-=M-x omacs-sched-restart-daemon= makes it load them, and =doom doctor=
-reports a daemon that still runs older files. See
-[[file:../../../docs/scheduled-design.md][the scheduler design]] for file
-formats, schedules, and run behavior.
-
-* GitLab merge request review
-
-Git 2.42 or newer is required. Install =glab= and run =glab auth login=
-for each GitLab host (16.3 or newer). The token needs =read_api= to list
-and read MRs, or =api= to send
-comments. Put local clones under =omacs-mr-repository-roots= so Emacs
-can find them when opening an MR by project or URL. Install the
-=review-agent= definition (or the agent you configure) in
-=~/.omp/agent/agents/=. Run =doom sync= once to pick up the new package
-files, restart Emacs, and check with =doom doctor= or
-=M-x omacs-mr-doctor=.
-
-=C-c j v= lists open MRs for the current repository, also from a linked
-worktree or a review. Each repository has its own list buffer; the
-list does not scan the roots. From anywhere, =C-c j V= opens a review
-by project and number (=GROUP/PROJECT!IID=) or by URL; in a repository
-it also accepts =!IID= or =IID= for that project.
-Each review opens in its own Doom workspace with the Org document,
-code, transcript and composer. =q= leaves it running; =Q= ends it and
-offers to remove the worktree.
-
-The store holds one =.mr.org= file per MR. Here it is
-=~/src/org/reviews/=, beside the scheduler store. The machine-local
-state and round context files are in =~/.local/state/omacs-mr/=; do not
-sync them. If a clone is in a Syncthing folder, the default worktree
-beside it is synced too. Set =omacs-mr-worktree-directory= outside the
-shared folder to keep review worktrees on this machine.
-
-A review uses paid =omp= calls. On a small test MR, a first round with
-walkthroughs took about 73 s and cost $1.00; a comment took 7 s and cost
-$0.07. Actual cost varies; idle prompt-cache refreshes can also cost
-money. =omacs-mr-max-cost= caps the whole session, not each round.
-The reviewer can run MR code without a sandbox or per-command approval,
-with access to what your shell can reach, including an authenticated
-=glab=. Review only code you trust. omacs sends comments only when
-you confirm a preview.
-
-** List
-
-| Key      | Action |
-|----------+--------|
-| =RET=    | Open the MR at point, or show the full error on an error row. |
-| =o=      | Open an MR by reference. |
-| =g=      | Refresh from GitLab. |
-| =t=      | Show or hide GitLab drafts. |
-| =m=      | Toggle MRs that name you as reviewer or assignee. |
-| =b=      | Open the MR in the browser. |
-| =s=      | Sort by the column at point. |
-| =n=, =p= | Next or previous row. |
-| =?=      | Show the buffer's keys. |
-| =q=      | Bury the list. |
-
-** Document
-
-| Key            | Action |
-|----------------+--------|
-| =n=, =p=       | Next or previous issue; show its lines in the code window. |
-| =TAB=, =S-TAB= | Fold or unfold with Org. |
-| =RET=          | Visit the issue, thread or code location, or open a web link. |
-| ~=~            | Show the issue's diff hunk. |
-| =D=            | Show the whole MR diff. |
-| =s=            | Skip the issue or undo a skip. |
-| =c=, =C=       | Draft a comment for this issue or for every open issue. A prefix on =c= asks for an instruction. |
-| =e=, =k=       | Edit a comment (or write one), or drop the draft. |
-| =v=, =V=       | Preview one comment or all drafts in the active region (all drafts without a region). |
-| =r=            | Run a review round. |
-| =U=            | Update the worktree to the MR's head. |
-| =g=            | Reread the document and GitLab; restore the review layout. |
-| =a=            | Insert an issue reference into the composer and select it. |
-| =b=            | Open the MR or the sent thread in the browser. |
-| =?=            | Show the buffer's keys. |
-| =q=, =Q=       | Leave the review or end it. |
-
-** Comment editor
-
-| Key       | Action |
-|-----------+--------|
-| =C-c C-c= | Store the Markdown as a draft. |
-| =C-c C-k= | Abandon the edit. |
-| =C-c l p= | Render the Markdown with the usual Markdown preview binding. |
-
-** Previews
-
-| Key       | Action |
-|-----------+--------|
-| =n=, =p=  | Next or previous comment. |
-| =RET=     | Go to the issue in the document. |
-| =e=, =s=  | Edit the draft or skip the issue. |
-| =g=       | Redraw and check the MR and pending draft notes. |
-| =C-c C-c= | Confirm and send the comments shown. |
-| =C-c C-k= | Stop a send before publication. |
-| =q=       | Close the preview. |
-
-** Options
-
-| Option | Default | Meaning |
-|--------+---------+---------|
-| =omacs-mr-repository-roots= | =("~/src/")= | Clones or directories containing clones for reference lookup and the doctor. |
-| =omacs-mr-scan-depth= | =4= | How deep below each root to scan for clones. |
-| =omacs-mr-hosts= | =("gitlab.com")= | GitLab hosts to include. |
-| =omacs-mr-worktree-directory= | =nil= | Put worktrees here; =nil= puts each beside its clone as =NAME-mr-IID=. |
-| =omacs-mr-directory= | =nil= | Store; =nil= uses =reviews/= beside =omacs-sched-directory=. |
-| =omacs-mr-state-directory= | =~/.local/state/omacs-mr/= | Machine-local state. |
-| =omacs-mr-glab-program= | ="glab"= | GitLab CLI executable. |
-| =omacs-mr-agent= | ="review-agent"= | Agent that runs the review. |
-| =omacs-mr-model= | =nil= | Main agent model; falls back to =omacs-default-model=, then omp's default. |
-| =omacs-mr-thinking= | ="low"= | Initial thinking level; =nil= uses =omacs-default-thinking=, then omp's default. |
-| =omacs-mr-approval-mode= | =nil= | Approval setting for the main agent, not the reviewer's commands; =nil= uses =omacs-approval-mode=. |
-| =omacs-mr-max-cost= | =nil= | Total session cap in dollars; =nil= is uncapped. |
-| =omacs-mr-instructions= | Design section 9.2 | System prompt text appended for the review. |
-| =omacs-mr-user-instructions= | =t= | Prepend =~/.omp/agent/APPEND_SYSTEM.md= to those instructions. |
-| =omacs-mr-reviewer-rules= | Design section 9.6 | Rules at the top of each round's context file. |
-| =omacs-mr-ask-for-forks= | =t= | Confirm creating or updating the worktree of a fork MR. |
-| =omacs-mr-config-patterns= | Design section 9.1 | omp configuration paths that trigger a confirmation if changed. |
-| =omacs-mr-max-parallel= | =4= | Concurrent Git processes and the bound on the doctor's host checks. |
-| =omacs-mr-refresh-interval= | =300= | Seconds between refreshes while the list is visible; =nil= uses only =g=. |
-| =omacs-mr-request-timeout= | =30= | Seconds allowed for one glab call. |
-| =omacs-mr-diff-refs-timeout= | =30= | Seconds to wait for the MR's diff refs. |
-| =omacs-mr-side-by-side-width= | =160= | Columns of code area needed for document and code side by side. |
-| =omacs-mr-context-lines= | =3= | Code lines of context before a comment's position in the preview. |
-| =omacs-mr-context-max-bytes= | =200000= | Maximum size of a round's context file. |
-| =omacs-mr-display-function= | =nil= | Window lifecycle function; Doom sets it to use workspaces. |
-
-See [[file:../../../docs/review-gitlab.md][the review design]] for the
-default instruction texts, configuration patterns, and trust boundaries.
+Add =omacs= under =:tools= in your =doom!= block. See
+[[file:../../../README.md][Installation in README.md]] for the full steps.
 
 * Configuration
-There are no =:tools omacs= flags. The module uses Doom's Emacs bindings
-(without Evil) and extends these modules when enabled:
 
-- =:completion vertico= :: Marginalia shows the age, size, live or in-use
-  status and, when listing all projects, directory of each session. The
-  model picker shows providers, roles, thinking levels and context overflow.
-  Press =M-A= to hide or show these annotations. In the session picker
-  =C-;= opens Embark actions: =o= shows or resumes, =r= renames a live
-  session, =s= stops it, and =w= copies the journal file name. In the
-  interactive model picker =C-; o= selects the highlighted model and
-  =C-; t= also prompts for a thinking level.
+The module uses Doom's project root, falling back to the buffer's directory.
+It binds =omacs-command-map= to =j= under Doom's leader and to the local
+leader in omacs modes. Editable form fields keep the alternate local leader.
+With Doom's non-Evil =:config default +bindings=, these are =C-c j= and
+=C-c l=.
 
-- =:completion corfu= :: In the composer, =RET= accepts a selected
-  completion candidate. With no candidate selected, it sends the draft
-  as typed instead.
+The module adds the omacs quit handler late in Doom's escape hook. Doom
+counts main conversation transcripts as real buffers. The module disables
+line numbers and fringe tildes in the composer when those modes are active.
+It can load omacs at startup to honor =omacs-reopen-last-session=.
 
-- =:ui popup= :: Doom places =left=, =right=, and =bottom= conversations.
-  Set =omacs-layout=, =omacs-conversation-width=, and =omacs-composer-height=
-  in =local.el= or Customize. Changes take effect when opening a new pair.
-  Use =right= beside a file tree on the left. Changed files, sub-agents,
-  todos, side questions, the session tree, and request forms (including
-  questions from =ask=) stack below the code windows, beside the
-  conversation. Each new one opens on top of the stack and takes at most
-  half of the code windows' lines; when they are too small to split, it
-  replaces the one on top.
-  A question opens its form by itself; the form takes the cursor only when
-  the cursor is in that conversation, and =C-c j RET= goes to it otherwise.
-  Ordinary popup quit keeps editable todo and request buffers open. Review
-  and sub-agent transcripts stay in code windows even with =(popup +all)=.
-  The layout =here= uses ordinary windows.
-- =:ui workspaces= :: Conversation buffers belong to their starting workspace
-  and any workspace where the conversation is shown. Doom treats the transcript
-  as a real buffer, but not the composer.
-- =:ui modeline= :: The normal and =+light= modelines show how many sessions
-  are working or waiting for you. The segment reads cached status only.
-- =:editor word-wrap= :: Transcript and composer use Doom's word wrapping
-  instead of plain visual line wrapping.
-- =:tools magit= :: =/git= opens Magit status. Press =G= on a changed-file
-  row to jump to that file in Magit status.
+** Integrations
 
-To move the leader prefix without changing the localleader, put this in
-=local.el=, replacing =J= with a free key:
+- =:completion vertico= :: Once Marginalia loads, =M-A= can toggle session
+  and model annotations. Once Embark loads, the module adds actions to both
+  pickers.
+- =:completion corfu= :: While completing in the composer, =RET= inserts
+  the selected candidate or sends the draft if none is selected.
+- =:ui popup= :: With Doom popups active, Doom places and restores the
+  transcript and composer in the =left=, =right=, and =bottom= layouts.
+  =here= uses ordinary windows. Changed files, side questions, agents,
+  the session tree, models, todos, request forms and editors, review comment
+  editors, and single-comment previews stack below the code. Queued forms
+  wait on their transcript cards and use the same stack when opened.
+  Doom's popup escape handler leaves the conversation pair and editable
+  popups open. Code review and sub-agent transcripts, scheduler buffers,
+  and merge request lists, documents, diffs, and send previews are exempt
+  from Doom's catch-all popup rule.
+- =:ui workspaces= :: With workspace mode active, conversation buffers join
+  their starting workspace and workspaces where they are shown. Doom saves
+  and restores the conversation views with its workspaces. Each merge
+  request review opens in its own workspace.
+- =:ui modeline= :: Enables =omacs-modeline-mode= when omacs loads, to show
+  counts of working sessions and sessions waiting for you.
+- =:editor word-wrap= :: Uses Doom's word wrapping in the transcript and
+  composer.
+- =:tools magit= :: Binds =G= in Changed Files to jump to the file in Magit
+  status.
 
-#+begin_src emacs-lisp
-(map! :leader "j" nil
-      :desc "omacs" "J" #'omacs-command-map)
-#+end_src
+** Autoloaded commands
 
-* Development
-Run =packages/omacs/test/doom/run= to install, synchronize, diagnose, and boot
-a disposable Doom configuration from the Git file manifest and drive its
-windows, keys, and completion pickers against the stand-in for omp. It
-requires =xvfb-run=, =rsync=, and =timeout= (or =gtimeout=).
-It caches Straight source repositories under =$XDG_CACHE_HOME/omacs/doom-test=
-(default: =~/.cache/omacs/doom-test=). Set =OMACS_DOOM_REPOS_CACHE= to use
-another repository cache directory. It never reuses a build or profile.
-Use =packages/omacs/test/doom/run mr= for GitLab review alone, including
-a workspace save and reload in a new Emacs and doctor with a glab stand-in.
+- With =:tools magit=, =+omacs-magit-file= opens Magit status at the
+  changed file on the current row.
+- With =:completion vertico= and Embark, the session picker has
+  =+omacs-embark-show-session=, =+omacs-embark-rename-session=,
+  =+omacs-embark-stop-session=, and =+omacs-embark-copy-session-file=.
+  The model picker has =+omacs-embark-select-model= and
+  =+omacs-embark-select-model-with-thinking=.
+
+* Troubleshooting
+
+=doom doctor= checks for Emacs 30.1 or newer and libxml2 support, and runs
+=omp --version= to check for omp 19.1.0 or newer on =PATH=. It does not read
+=omacs-omp-program=. It warns if =git= or =diff= is missing, runs the
+scheduler and merge request review checks if their libraries are available,
+and notes the graphical-frame requirement for inline images if it detects no
+graphical display. With =:ui popup +all= it notes the exceptions for review
+and sub-agent transcripts.
+
+With Evil, Doom's stock leader gives =SPC j= in normal state, but
+=doom doctor= warns that the module's keys are specified without Evil.
