@@ -5,6 +5,13 @@
       display-line-numbers-type t
       org-directory "~/org/")
 
+;; A daemon loads the theme at startup, as Emacs does without one.  Doom waits
+;; for the first client frame, which the server shows in Emacs's default white
+;; for half a second before the theme arrives.  Frames born later take the
+;; theme's colors before they are shown.
+(when (daemonp)
+  (add-hook 'after-init-hook #'doom-init-theme-h -90))
+
 ;; `C-c' with an arrow key selects the window in that direction.  Popups count:
 ;; Doom marks them `no-other-window', which `C-x o' and `windmove' skip.
 (defun my/window--select (direction)
