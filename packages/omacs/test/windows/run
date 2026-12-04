@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Run the ERT window suite on an isolated graphical daemon.
 set -eu
 

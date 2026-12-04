@@ -1,5 +1,8 @@
 ;;; tools/omacs/packages.el -*- lexical-binding: t; no-byte-compile: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;; Doom rebuilds this package when its :env build inputs change, including
 ;; when a linked file or autoload was added or removed.  No forced global
 ;; rebuild is needed.

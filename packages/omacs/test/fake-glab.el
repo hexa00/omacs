@@ -1,5 +1,8 @@
 ;;; fake-glab.el --- Replay glab API calls in batch Emacs -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; OMACS_FAKE_GLAB_SCRIPT is a JSON array with one entry per request, drawn

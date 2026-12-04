@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Install, synchronize, diagnose and boot Doom from what Git would track.
 set -eu
 

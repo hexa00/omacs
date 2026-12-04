@@ -1,5 +1,8 @@
 ;;; mr.el --- GitLab review integration tests on a Doom frame -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (require 'cl-lib)
 (require 'ert)
 

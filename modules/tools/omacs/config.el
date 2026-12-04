@@ -1,5 +1,8 @@
 ;;; tools/omacs/config.el -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (setq omacs-project-root-function #'+omacs-project-root)
 
 ;; Refer to the keymap's function cell so opening the prefix autoloads it.

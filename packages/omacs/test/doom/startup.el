@@ -1,5 +1,8 @@
 ;;; startup.el --- Integration tests on a graphical Doom frame  -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (require 'ert)
 (require 'cl-lib)
 

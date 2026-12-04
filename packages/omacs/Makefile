@@ -1,3 +1,6 @@
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 EMACS ?= emacs
 DOCKER ?= docker
 SELECTOR ?=

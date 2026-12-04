@@ -1,5 +1,8 @@
 ;;; omacs-mr-agent-test.el --- Review session and host-tool replays -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (require 'ert)
 (require 'omacs-test)
 (require 'omacs-mr-agent)

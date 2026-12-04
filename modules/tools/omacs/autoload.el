@@ -1,5 +1,8 @@
 ;;; tools/omacs/autoload.el -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (require 'cl-lib)
 
 (defvar omacs-layout)

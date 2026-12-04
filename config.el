@@ -1,5 +1,13 @@
 ;;; $DOOMDIR/config.el -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;;
+;; Based on Doom Emacs's static/config.example.el (MIT).
+;; Copyright (c) 2014-2026 Henrik Lissner.
+;; The MIT notice is in init.el; this configuration's changes are
+;; licensed under GPL-3.0-or-later.
+
 ;; Shared settings. Machine-specific overrides belong in local.el.
 (setq doom-theme 'doom-one
       display-line-numbers-type t

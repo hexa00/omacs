@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Install or synchronize the Doom configuration in this checkout.
 set -eu
 

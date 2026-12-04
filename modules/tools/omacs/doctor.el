@@ -1,5 +1,8 @@
 ;;; tools/omacs/doctor.el -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (defun omacs-doctor--version (program)
   "Return PROGRAM's omp version, or nil if it cannot be read in five seconds."
   (with-temp-buffer

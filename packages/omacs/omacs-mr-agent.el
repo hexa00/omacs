@@ -1,5 +1,8 @@
 ;;; omacs-mr-agent.el --- Conversation for a merge request review -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 ;;; Commentary:
 
 ;; The public API:

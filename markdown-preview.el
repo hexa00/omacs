@@ -1,5 +1,8 @@
 ;;; markdown-preview.el --- Pandoc preview in Emacs WebKit -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026  Antoine Tremblay
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
 (require 'color)
 (require 'url-util)
 
