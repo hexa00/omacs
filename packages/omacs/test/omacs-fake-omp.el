@@ -21,6 +21,9 @@
 ;; OMACS_FAKE_DELAY_SCALE multiplies recorded inter-frame gaps (default 0).
 ;; There is no sleep for time the driver spent waiting before a recorded action.
 ;; OMACS_FAKE_EMACS optionally selects the Emacs executable for the launcher.
+;; A capture may contain `effect' entries only with OMACS_FAKE_PROJECT_ROOT
+;; set. Their frame describes a literal create, replace, or delete of a file
+;; inside that directory; no command is run and the frame is not sent.
 ;;
 ;; User actions rendezvous with recorded `out' frames; the replay does not
 ;; inject a recorded response for an action the client has not taken.  Probe
@@ -654,6 +657,50 @@
       (when (> delay 0) (sleep-for delay))))
   (setf (omacs-fake-omp--replay-previous replay) time))
 
+(defun omacs-fake-omp--file-effect (frame)
+  (let* ((root (getenv "OMACS_FAKE_PROJECT_ROOT"))
+         (name (gethash "path" frame))
+         (before (gethash "before" frame))
+         (after (gethash "after" frame))
+         (case-fold-search nil)
+         (coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix))
+    (unless (and root (file-directory-p root)
+                 (stringp name) (not (file-name-absolute-p name))
+                 (not (member ".git" (split-string name "/" t)))
+                 (not (member ".." (split-string name "/" t)))
+                 (or (stringp before) (eq before :null))
+                 (or (stringp after) (eq after :null))
+                 (not (and (eq before :null) (eq after :null))))
+      (error "Invalid scripted file effect: %S" name))
+    (let ((file (expand-file-name name root)))
+      (unless (and (file-in-directory-p file root)
+                   (equal file (file-truename file)))
+        (error "Scripted file effect requires a project path without symlinks: %s" name))
+      (if (eq before :null)
+          (progn
+            (when (file-exists-p file)
+              (error "Scripted file already exists: %s" name))
+            (make-directory (file-name-directory file) t)
+            (write-region after nil file nil 'silent nil 'excl))
+        (unless (file-regular-p file)
+          (error "Scripted file does not exist: %s" name))
+        (with-temp-buffer
+          (insert-file-contents file)
+          (if (eq after :null)
+              (if (string= before (buffer-string))
+                  (delete-file file)
+                (error "Scripted delete did not match the entire file: %s" name))
+            (unless (and (not (string-empty-p before)) (search-forward before nil t))
+              (error "Scripted edit did not match: %s" name))
+            (let ((end (point)))
+              (when (search-forward before nil t)
+                (error "Scripted edit is ambiguous: %s" name))
+              (goto-char end)
+              (delete-region (- end (length before)) end)
+              (insert after)
+              (write-region (point-min) (point-max) file nil 'silent))))))))
+
 (defun omacs-fake-omp--incoming (replay frame time)
   (let* ((type (omacs-fake-omp--type frame))
          (request (gethash (gethash "id" frame) (omacs-fake-omp--replay-ids replay))))
@@ -698,6 +745,9 @@
             ("eof"
              (setq pending (omacs-fake-omp--await-eof replay)
                    eof t))
+            ("effect"
+             (omacs-fake-omp--wait-delay replay time)
+             (omacs-fake-omp--file-effect frame))
             ("in"
              (unless (and probe-handoff
                           (member (omacs-fake-omp--type frame) '("manual_compaction_start" "manual_compaction_end")))

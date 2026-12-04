@@ -1,0 +1,9 @@
+#!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+case "$*" in
+    --version) printf 'glab version 1.135.0\n' ;;
+    'api --help') printf '%s\n' '--hostname --include --method --paginate --input' ;;
+    'api version '*) printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"version":"19.6.2"}\n' ;;
+    *) exec "${OMACS_DEMO_TEST_DIR:?}"/fake-glab "$@" ;;
+esac

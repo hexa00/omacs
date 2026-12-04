@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Record one or more omacs scenarios in independent Doom/Xvfb sandboxes."""
+
+import argparse
+from contextlib import ExitStack
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+
+from sandbox import DEMO_CACHE, HERE, REPO, SCRATCH, environment, new_recording
+from scenario import Scenario, Script, Workspace
+from screen import HEIGHT, WIDTH, Keyboard, capture_args, encode, screenshot
+
+
+def stop_process(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait(timeout=2)
+
+
+def start(stack, argv, log, **kwargs):
+    stream = stack.enter_context(log.open("wb"))
+    process = subprocess.Popen(argv, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True, **kwargs)
+    stack.callback(stop_process, process)
+    return process
+
+
+def display_number(stack, root, env):
+    # Serialize only the Xvfb start-up handshake, not the recordings.
+    with (DEMO_CACHE / "display.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return allocate_display(stack, root, env)
+
+
+def allocate_display(stack, root, env):
+    read_fd, write_fd = os.pipe()
+    try:
+        start(stack, ["Xvfb", "-displayfd", str(write_fd), "-screen", "0", f"{WIDTH}x{HEIGHT}x24",
+                      "-dpi", "96", "-nolisten", "tcp", "-ac", "-noreset"],
+              root / "xvfb.log", env=env, pass_fds=(write_fd,))
+        os.close(write_fd)
+        write_fd = None
+        # Xvfb can write the number and terminating newline separately.
+        # Closing at the first read can kill Xvfb with a broken displayfd.
+        line = b""
+        deadline = time.monotonic() + 12
+        while not line.endswith(b"\n"):
+            if not select.select([read_fd], [], [], max(0, deadline - time.monotonic()))[0]:
+                raise RuntimeError("Xvfb did not allocate a display")
+            fragment = os.read(read_fd, 32)
+            if not fragment:
+                raise RuntimeError("Xvfb closed the displayfd before allocating a display")
+            line += fragment
+        number = line[:-1].decode()
+        if not number.isdecimal():
+            raise RuntimeError("Xvfb failed to allocate a display")
+        return f":{number}"
+    finally:
+        os.close(read_fd)
+        if write_fd is not None:
+            os.close(write_fd)
+
+
+class Emacs:
+    def __init__(self, stack, workspace, entry):
+        self.env = env = workspace.env
+        self.project = workspace.project
+        self.socket = Path(env["XDG_RUNTIME_DIR"]) / "emacs/server"
+        args = ["emacs", "--init-directory", env["EMACSDIR"], "-g", "+0+0", "-l", HERE / "startup.el"]
+        if entry is not None:
+            target = (workspace.project / entry).resolve(strict=True)
+            if not target.is_relative_to(workspace.project):
+                raise ValueError(f"Entry file escapes project: {entry}")
+            args.append(target)
+        self.process = start(stack, args, workspace.root / "emacs.log", env=env, cwd=workspace.project,
+                             stdin=subprocess.DEVNULL)
+        cutoff = time.monotonic() + 45
+        while self.process.poll() is None and time.monotonic() < cutoff:
+            if self.socket.exists():
+                client = self.client("(frame-live-p (selected-frame))")
+                if client.returncode == 0 and client.stdout.strip() == "x":
+                    break
+            time.sleep(0.12)
+        else:
+            raise RuntimeError("The graphical Doom Emacs server did not start")
+
+    def client(self, form, timeout=15):
+        return subprocess.run(["emacsclient", "-s", self.socket, "--eval", form],
+                              env=self.env, cwd=self.project, capture_output=True, text=True, timeout=timeout)
+
+    def evaluate(self, form, timeout=15):
+        # Emacs serves evals from its internal buffer, not from the UI window.
+        result = self.client(f"(with-current-buffer (window-buffer (selected-window)) {form})", timeout)
+        if result.returncode or result.stderr.strip():
+            raise RuntimeError(f"Emacs evaluation failed: {form}\n{result.stderr or result.stdout}")
+        return result.stdout.strip()
+
+    def wait(self, predicate, timeout):
+        cutoff = time.monotonic() + timeout
+        while (remaining := cutoff - time.monotonic()) > 0:
+            try:
+                status = self.evaluate(f"(cond (omacs-demo-errors (reverse omacs-demo-errors)) "
+                                       f"({predicate} 'done))", timeout=min(15, remaining))
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(f"Emacs did not answer within the wait for: {predicate}") from error
+            if status == "done":
+                return
+            if status != "nil":
+                raise RuntimeError(f"Emacs command or timer error: {status}")
+            time.sleep(min(0.07, max(0, cutoff - time.monotonic())))
+        raise RuntimeError(f"Timed out after {timeout}s waiting for: {predicate}")
+
+    def check_errors(self):
+        if self.process.poll() is not None:
+            raise RuntimeError(f"Emacs exited with status {self.process.returncode}")
+        errors = self.evaluate("(when (boundp 'omacs-demo-errors) (reverse omacs-demo-errors))")
+        if errors != "nil":
+            raise RuntimeError(f"Emacs command or timer error: {errors}")
+
+    def configure_frame(self, keyboard):
+        self.evaluate(f"""(progn
+          (setq frame-resize-pixelwise t)
+          (set-frame-position nil 0 0)
+          (let ((outer (alist-get 'outer-size (frame-geometry))))
+            (set-frame-size nil (+ {WIDTH} (- (frame-text-width) (car outer)))
+                            (+ {HEIGHT} (- (frame-text-height) (cdr outer))) t)))""")
+        window = self.evaluate("(frame-parameter nil 'outer-window-id)")
+        keyboard.focus_frame(int(window.strip('"'), 0))
+        self.wait(f"""(and (eq (frame-focus-state) t)
+                           (memq 'doom-one custom-enabled-themes)
+                           (equal (frame-position) '(0 . 0))
+                           (equal (alist-get 'outer-size (frame-geometry)) '({WIDTH} . {HEIGHT})))""", 6)
+
+    def shutdown(self):
+        if self.process.poll() is None:
+            self.client("(kill-emacs 0)")
+            self.process.wait(timeout=6)
+
+
+def perform(step, keyboard, emacs):
+    match step.kind:
+        case "keys" | "type":
+            literal = step.kind == "type"
+            for event in step.value if literal else step.value.split():
+                keyboard.send(event, literal=literal)
+                time.sleep(step.interval)
+        case "eval":
+            emacs.evaluate(step.value)
+        case "wait":
+            emacs.wait(step.value, step.interval)
+        case "pause":
+            time.sleep(step.value)
+        case _:
+            raise ValueError(f"Unknown step: {step.kind}")
+    emacs.check_errors()
+
+
+def prepare_workspace(root, scenario):
+    env = environment(root)
+    env["OMACS_DEMO_TEST_DIR"] = str(HERE.parent)
+    project = Path(env["HOME"]) / "src" / scenario.project
+    if project.name != scenario.project or scenario.project in ("", ".", ".."):
+        raise ValueError(f"Expected a single project directory name: {scenario.project!r}")
+    project.mkdir(parents=True)
+    workspace = Workspace(root, env, project)
+    script = scenario.setup(workspace)
+    if isinstance(script, Script):
+        script = script.write(root / "omp.jsonl")
+    if not isinstance(script, Path) or not script.is_file():
+        raise ValueError("Scenario setup must return a Script or a replay Path")
+    env["OMACS_FAKE_FIXTURE"] = str(script.resolve())
+    env.setdefault("OMACS_FAKE_DELAY_SCALE", "1")
+    env["OMACS_FAKE_PROJECT_ROOT"] = str(project)
+    return workspace
+
+
+def publish(scenario_id, outputs):
+    directory = REPO / "docs/media"
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary_paths = []
+    try:
+        for source in outputs:
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=f".{scenario_id}-", delete=False) as output:
+                temporary = Path(output.name)
+                temporary_paths.append(temporary)
+                with source.open("rb") as contents:
+                    shutil.copyfileobj(contents, output)
+                os.chmod(temporary, 0o644)
+        lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for temporary, source in zip(temporary_paths, outputs):
+                temporary.replace(directory / (scenario_id + source.suffix))
+        finally:
+            os.close(lock)
+    finally:
+        for temporary in temporary_paths:
+            temporary.unlink(missing_ok=True)
+
+
+def record(scenario_id, scenario, shots):
+    temporary = new_recording()
+    with temporary as directory:
+        root = Path(directory)
+        try:
+            with ExitStack() as stack:
+                workspace = prepare_workspace(root, scenario)
+                env = workspace.env
+                env["DISPLAY"] = display_number(stack, root, env)
+                keyboard = Keyboard(env["DISPLAY"])
+                stack.callback(keyboard.close)
+                helpers = []
+                if scenario.helpers is not None:
+                    for index, argv in enumerate(scenario.helpers(workspace), 1):
+                        log = root / f"helper-{index:02}.log"
+                        process = start(stack, argv, log, env=env, cwd=workspace.project, stdin=subprocess.DEVNULL)
+                        helpers.append((argv[0], process))
+                emacs = Emacs(stack, workspace, scenario.entry)
+                emacs.configure_frame(keyboard)
+                if shots:
+                    destination = Path(tempfile.mkdtemp(prefix=f"shots-{scenario_id}-", dir=SCRATCH))
+                    print(f"{scenario_id}: screenshots in {destination}", flush=True)
+                else:
+                    capture = start(stack, capture_args(env["DISPLAY"], root / "capture.mkv"),
+                                    root / "capture.log", env=env, stdin=subprocess.PIPE)
+                origin = time.monotonic()
+                events = []
+                for index, step in enumerate(scenario.steps, 1):
+                    elapsed = time.monotonic() - origin
+                    events.append({"step": index, "time": round(elapsed, 3), "kind": step.kind,
+                                   "label": step.label, "value": step.value})
+                    perform(step, keyboard, emacs)
+                    for name, process in helpers:
+                        if process.poll() is not None:
+                            raise RuntimeError(f"Helper {name} exited with status {process.returncode}")
+                    if shots:
+                        screenshot(env, destination / f"{index:02}-{step.kind}.png")
+                        (destination / "steps.json").write_text(json.dumps(events, indent=2) + "\n", encoding="utf-8")
+                if not shots:
+                    capture.communicate(input=b"q\n", timeout=15)
+                    if capture.returncode:
+                        raise RuntimeError(f"ffmpeg capture exited with status {capture.returncode}")
+                emacs.shutdown()
+            if not shots:
+                captions = [(0, "", "")] + [
+                    (event["time"], event["value"] if event["kind"] == "keys" else "", event["label"])
+                    for event in events if event["label"]
+                ]
+                outputs, duration = encode(env, root, captions)
+                publish(scenario_id, outputs)
+                sizes = ", ".join(f"{path.suffix} {path.stat().st_size:,} bytes" for path in outputs)
+                print(f"{scenario_id}: {duration:.2f}s; {sizes}", flush=True)
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+            for log in sorted(root.glob("*.log")):
+                lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+                if lines:
+                    print(f"--- {log.name} ---\n" + "\n".join(lines[-25:]), file=sys.stderr)
+            raise
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not isinstance(module.SCENARIO, Scenario):
+        raise ValueError(f"{path.name} must export a Scenario named SCENARIO")
+    return module.SCENARIO
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("id", nargs="*", help="scenario ID(s)")
+    parser.add_argument("--all", action="store_true", help="record every scenario")
+    parser.add_argument("--shots", action="store_true", help="save a screenshot after each step; no video")
+    args = parser.parse_args()
+    known = {path.stem: path for path in (HERE / "scenarios").glob("[!_]*.py")}
+    if args.all == bool(args.id) or (args.shots and (args.all or len(args.id) != 1)):
+        parser.error("use ID..., --all, or --shots ID")
+    for scenario_id in sorted(known) if args.all else args.id:
+        if scenario_id not in known:
+            parser.error(f"unknown scenario {scenario_id!r}; choose from {', '.join(sorted(known))}")
+        try:
+            record(scenario_id, load(known[scenario_id]), args.shots)
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f"record: {scenario_id}: {error}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def interrupted(_signal, _frame):
+    raise KeyboardInterrupt
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, interrupted)
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

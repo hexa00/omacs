@@ -1,0 +1,9 @@
+#!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+if [ "${1:-}" = '--version' ]; then
+    printf 'omp/19.1.1\n'
+    exit 0
+fi
+# Batch Emacs otherwise buffers the replay's interactive RPC frames.
+exec stdbuf -oL "${OMACS_DEMO_TEST_DIR:?}"/fake-omp "$@"

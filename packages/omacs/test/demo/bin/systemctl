@@ -1,0 +1,10 @@
+#!/bin/sh
+# Copyright (C) 2026  Antoine Tremblay
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+printf '%s\n' "$*" >>"$XDG_RUNTIME_DIR/systemctl.log"
+case "$*" in
+    '--user is-active omacs-sched') exit 3 ;;
+    '--user daemon-reload'|'--user enable omacs-sched'|'--user start omacs-sched') exit 0 ;;
+    *) exit 97 ;;
+esac

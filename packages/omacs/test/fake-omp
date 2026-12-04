@@ -4,6 +4,7 @@
 #
 # With -p, replay fixtures/sched-print-NAME.replay beside this script.
 # OMACS_FAKE_PRINT selects NAME, otherwise the last --model fake/NAME[:LEVEL].
+# OMACS_FAKE_PRINT_FIXTURE selects an explicit replay path instead.
 # Read stdin to EOF before replay; OMACS_FAKE_PRINT_LOG appends argv<TAB>ARG
 # lines and the input between prompt-begin and prompt-end lines.
 # SIGINT and SIGTERM exit 130 and 143. Start with SIGINT unmasked and not
@@ -134,10 +135,13 @@ print_replay() {
                 ;;
         esac
     fi
-    fixture=$dir/fixtures/sched-print-$scenario.replay
-    case $scenario in
-        ''|*/*) fixture= ;;
-    esac
+    fixture=${OMACS_FAKE_PRINT_FIXTURE-}
+    if [ -z "$fixture" ]; then
+        case $scenario in
+            ''|*/*) ;;
+            *) fixture=$dir/fixtures/sched-print-$scenario.replay ;;
+        esac
+    fi
     if [ ! -r "$fixture" ]; then
         printf 'fake-omp: no print fixture %s\n' "$scenario" >&2
         exit 2
