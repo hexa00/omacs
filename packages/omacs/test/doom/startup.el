@@ -587,7 +587,12 @@ MOVES is a list of (FROM KEY TO), each naming `code', `transcript' or
       (nreverse prompts))))
 
 (defun omacs-doom--corfu-visible-p ()
-  (and (frame-live-p corfu--frame) (frame-visible-p corfu--frame)))
+  "Return non-nil while Corfu's popup is on the screen.
+`frame-visible-p' has three values.  An Emacs built for X11 reports
+`icon' for a child frame that was hidden before Emacs read the
+MapNotify event of its own map request, as when a test opens the popup
+and quits it without reading input in between.  That frame is unmapped."
+  (and (frame-live-p corfu--frame) (eq (frame-visible-p corfu--frame) t)))
 
 (ert-deftest omacs-doom-corfu-draft-completion ()
   (should (modulep! :completion corfu))
@@ -635,8 +640,7 @@ MOVES is a list of (FROM KEY TO), each naming `code', `transcript' or
         (setq-local corfu-auto nil)
         (insert "@code")
         (execute-kbd-macro (kbd "TAB"))
-        (should (frame-live-p corfu--frame))
-        (should (frame-visible-p corfu--frame))
+        (should (omacs-doom--corfu-visible-p))
         (should (= corfu--index -1))
         (let ((expected "@code"))
           (when select
