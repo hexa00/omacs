@@ -178,9 +178,6 @@ Omit the oldest resolved threads of others first if it would not fit."
             :line_start '(:type ["integer" "null"] :minimum 1 :description "First line at the new head if still open, null otherwise.")
             :line_end '(:type ["integer" "null"] :minimum 1 :description "Last line at the new head if still open, null otherwise.")))))))
 
-(defconst omacs-mr-agent--wire-schema
-  (json-parse-string (json-serialize omacs-mr-agent--schema) :null-object nil :false-object nil))
-
 (defconst omacs-mr-agent--overlay
   "task:\n  structured: true\n  batch: true\n  steps: false\n  autoParallel: off\nasync:\n  enabled: false\n")
 
@@ -1033,7 +1030,10 @@ Omit the oldest resolved threads of others first if it would not fit."
 
 (cl-defstruct (omacs-mr-agent--round-state (:constructor omacs-mr-agent--make-round))
   file number document context prompt ticket started admitted calls
-  candidate accepted failure prose)
+  accepted failure prose)
+
+(cl-defstruct (omacs-mr-agent--task (:constructor omacs-mr-agent--make-task))
+  agents status structured settled)
 
 (cl-defstruct (omacs-mr-agent--request (:constructor omacs-mr-agent--make-request))
   id prompt ticket)
@@ -1083,7 +1083,8 @@ Omit the oldest resolved threads of others first if it would not fit."
                    :file file :number number :document document :context context
                    :prompt prompt :started (float-time) :calls calls)))
       (dolist (call (omacs-session-tool-calls session))
-        (puthash (omacs-tool-call-id call) 'old calls))
+        (unless (omacs-tool-call-agent call)
+          (puthash (omacs-tool-call-id call) 'old calls)))
       (omacs-session-put session :mr-round round)
       (omacs-mr-agent--notify ref 'round-started :started (omacs-mr-agent--round-state-started round))
       (condition-case err
@@ -1094,23 +1095,25 @@ Omit the oldest resolved threads of others first if it would not fit."
            (omacs-mr-agent--finish-round session ref round (error-message-string err)))
          (signal (car err) (cdr err)))))))
 
-(defun omacs-mr-agent--task-indexes (call agent)
+(defun omacs-mr-agent--task-argument-agents (call)
   (let* ((args (omacs-tool-call-args call))
-         (tasks (omacs-get args "tasks"))
-         (tasks (if (vectorp tasks) tasks (vector args))))
-    (cl-loop for task across tasks for index from 0
-             when (and (equal (omacs-get task "agent") agent)
-                       (omacs-session-json-equal-p (omacs-get task "outputSchema")
-                                                   omacs-mr-agent--wire-schema))
-             collect index)))
+         (tasks (omacs-get args "tasks")))
+    (cond
+     ((vectorp tasks) (vconcat (seq-map (lambda (task) (omacs-get task "agent")) tasks)))
+     ((omacs-get args "agent") (vector (omacs-get args "agent"))))))
 
-(defun omacs-mr-agent--task-results (call agent indexes)
-  (let ((results (omacs-get (omacs-tool-call-result call) "details" "results")))
-    (when (vectorp results)
-      (cl-loop for row across results for index from 0
-               when (and (equal agent (omacs-get row "agent"))
-                         (memq (or (omacs-get row "index") index) indexes))
-               collect row))))
+(defun omacs-mr-agent--task-results (call)
+  (let ((rows (omacs-get (omacs-tool-call-result call) "details" "results")))
+    (and (vectorp rows) rows)))
+
+(defun omacs-mr-agent--review-results (rows agents reviewer)
+  (cl-loop for row across rows for index from 0
+           for slot = (or (omacs-get row "index") index)
+           when (and (equal reviewer (omacs-get row "agent"))
+                     (or (not agents)
+                         (and (natnump slot) (< slot (length agents))
+                              (equal reviewer (aref agents slot)))))
+           collect row))
 
 (defun omacs-mr-agent--usable-result-p (row)
   (and (eql (omacs-get row "exitCode") 0)
@@ -1134,7 +1137,6 @@ Omit the oldest resolved threads of others first if it would not fit."
     (when (omacs-mr-agent--worktree-error worktree (plist-get context :branch) head)
       (when (not (file-directory-p worktree)) (omacs-session-stop session))
       (user-error "The worktree changed during the round"))
-    (omacs-mr-agent--check-schema omacs-mr-agent--schema data "review result")
     (let* ((number (omacs-mr-agent--round-state-number round))
            (summary (gethash "summary" data))
            (verdict (gethash "verdict" data))
@@ -1167,7 +1169,6 @@ Omit the oldest resolved threads of others first if it would not fit."
          (code (omacs-get row "exitCode"))
          (detail (or (omacs-get output "error") (omacs-get row "error"))))
     (cond
-     ((null row) "The review task returned no reviewer result")
      ((and (integerp code) (not (zerop code)))
       (concat (format "Reviewer exited with code %d" code)
               (when (stringp status) (format " (structured result %s)" status))
@@ -1176,61 +1177,114 @@ Omit the oldest resolved threads of others first if it would not fit."
                 (when (stringp status) (format " (%s)" status))
                 (when (and (stringp detail) (not (string-empty-p detail))) (concat ": " detail)))))))
 
-(defun omacs-mr-agent--take-task (session ref round call id indexes)
-  (let* ((agent (omacs-session-get session :mr-agent-name))
-         (results (omacs-mr-agent--task-results call agent indexes))
-         (result (cl-find-if #'omacs-mr-agent--usable-result-p results)))
-    (condition-case err
-        (cond
-         ((omacs-mr-agent--history-call-p id (omacs-mr-agent--document ref t)))
-         ((not result)
-          (unless (omacs-mr-agent--round-state-candidate round)
-            (let* ((row (car results))
-                   (prose (omacs-get row "output")))
-              (setf (omacs-mr-agent--round-state-failure round) (omacs-mr-agent--failed-task row))
-              (when (and (stringp prose) (not (string-empty-p (string-trim prose))))
-                (setf (omacs-mr-agent--round-state-prose round) prose)))))
-         ((omacs-mr-agent--round-state-candidate round)
-          (omacs-mr-doc-append-history
-           (omacs-mr-agent--round-state-file round)
-           (format "Ignored a second valid result in round %d. Task call ~%s~."
-                   (omacs-mr-agent--round-state-number round) id)
-           nil t))
-         (t
-          (setf (omacs-mr-agent--round-state-candidate round) id)
-          (let ((issues (omacs-mr-agent--write-round-result session ref round id result)))
-            (setf (omacs-mr-agent--round-state-accepted round) t)
-            (omacs-mr-agent--notify ref 'round-finished :issue-ids issues))))
-      ((user-error omacs-mr-doc-error file-error)
-       (setf (omacs-mr-agent--round-state-failure round)
-             (if (eq (car err) 'user-error) (cadr err) (error-message-string err)))))))
+(defun omacs-mr-agent--take-task-row (session ref round id row)
+  (unless (omacs-mr-agent--round-state-accepted round)
+    (let ((prose (omacs-get row "output")))
+      (when (and (stringp prose) (not (string-empty-p (string-trim prose))))
+        (setf (omacs-mr-agent--round-state-prose round) prose))))
+  (cond
+   ((omacs-mr-agent--usable-result-p row)
+    (omacs-mr-agent--check-schema omacs-mr-agent--schema
+                                  (omacs-get row "structuredOutput" "data") "review result")
+    (if (omacs-mr-agent--round-state-accepted round)
+        (omacs-mr-doc-append-history
+         (omacs-mr-agent--round-state-file round)
+         (format "Ignored a second valid result in round %d. Task call ~%s~."
+                 (omacs-mr-agent--round-state-number round) id)
+         nil t)
+      (let ((issues (omacs-mr-agent--write-round-result session ref round id row)))
+        (setf (omacs-mr-agent--round-state-accepted round) t)
+        (omacs-mr-agent--notify ref 'round-finished :issue-ids issues)))
+    t)
+   ((and (not (omacs-mr-agent--round-state-accepted round))
+         (not (omacs-mr-agent--round-state-failure round))
+         (or (omacs-get row "structuredOutput")
+             (omacs-get row "error")
+             (not (memq (omacs-get row "exitCode") '(nil 0)))))
+    (setf (omacs-mr-agent--round-state-failure round) (omacs-mr-agent--failed-task row))
+    nil)))
+
+(defun omacs-mr-agent--record-result-error (round err)
+  (unless (omacs-mr-agent--round-state-accepted round)
+    (setf (omacs-mr-agent--round-state-failure round)
+          (if (eq (car err) 'user-error) (cadr err) (error-message-string err)))))
+
+(defun omacs-mr-agent--take-task (session ref round id rows)
+  (condition-case err
+      (unless (omacs-mr-agent--history-call-p id (omacs-mr-agent--document ref t))
+        (cl-some (lambda (row)
+                   (condition-case err
+                       (omacs-mr-agent--take-task-row session ref round id row)
+                     ((user-error omacs-mr-doc-error file-error)
+                      (omacs-mr-agent--record-result-error round err)
+                      nil)))
+                 rows))
+    ((user-error omacs-mr-doc-error file-error)
+     (omacs-mr-agent--record-result-error round err))))
 
 (defun omacs-mr-agent--track-task (session ref call)
   (when-let* ((round (omacs-session-get session :mr-round))
               ((equal (omacs-tool-call-name call) "task"))
               ((not (omacs-tool-call-agent call)))
               ((not (or (omacs-session-sync session) (omacs-session-get session :mr-resync))))
-              (admitted (omacs-mr-agent--round-state-admitted round))
               (id (omacs-tool-call-id call))
               ((and (stringp id) (not (string-match-p "[[:cntrl:]~]" id)))))
     (let* ((calls (omacs-mr-agent--round-state-calls round))
            (seen (gethash id calls))
-           (status (omacs-tool-call-status call)))
+           (admitted (omacs-mr-agent--round-state-admitted round))
+           (started (omacs-tool-call-started call))
+           (ended (omacs-tool-call-ended call)))
       (cond
-       ((and (not seen) (eq status 'running)
-             (numberp (omacs-tool-call-started call)) (>= (omacs-tool-call-started call) admitted))
-        (puthash id call calls))
-       ((and (eq seen call) (not (memq status '(streaming running))))
-        (puthash id 'finished calls)
-        (when-let* ((indexes (omacs-mr-agent--task-indexes
-                              call (omacs-session-get session :mr-agent-name))))
-          (omacs-mr-agent--take-task session ref round call id indexes)))))))
+       ((or (eq seen 'old) (and seen (omacs-mr-agent--task-settled seen))))
+       ((or (not admitted) (and (or started ended) (< (or started ended) admitted)))
+        (puthash id 'old calls))
+       ;; A live completion can be the first event for the call.  A result
+       ;; read from history has neither a start nor a live end timestamp.
+       ((or seen started ended (memq (omacs-tool-call-status call) '(streaming running)))
+        (let* ((task (or seen (omacs-mr-agent--make-task)))
+               (status (omacs-tool-call-status call))
+               (rows (omacs-mr-agent--task-results call))
+               (agents (or (omacs-mr-agent--task-argument-agents call) (omacs-mr-agent--task-agents task)))
+               (reviewer (omacs-session-get session :mr-agent-name))
+               (results (omacs-mr-agent--review-results rows agents reviewer)))
+          (puthash id task calls)
+          (setf (omacs-mr-agent--task-agents task)
+                (or agents (and (length> rows 0) (vconcat (mapcar (lambda (row) (omacs-get row "agent")) rows))))
+                (omacs-mr-agent--task-status task) status
+                (omacs-mr-agent--task-structured task)
+                (cl-some (lambda (row) (omacs-get row "structuredOutput")) results))
+          (when (and (length> rows 0) (not (memq status '(streaming running))))
+            (setf (omacs-mr-agent--task-settled task) t)
+            (when results (omacs-mr-agent--take-task session ref round id results)))))))))
+
+(defun omacs-mr-agent--task-diagnostic (session round)
+  (let ((reviewer (omacs-session-get session :mr-agent-name))
+        (count 0)
+        names reviews)
+    (maphash
+     (lambda (id task)
+       (unless (eq task 'old)
+         (cl-incf count)
+         (let ((agents (omacs-mr-agent--task-agents task)))
+           (seq-doseq (agent agents)
+             (when (stringp agent) (cl-pushnew agent names :test #'equal)))
+           (when (seq-contains-p agents reviewer #'equal)
+             (push (format "%s: status %s, structured result %s" id
+                           (omacs-mr-agent--task-status task)
+                           (if (omacs-mr-agent--task-structured task) "present" "absent"))
+                   reviews)))))
+     (omacs-mr-agent--round-state-calls round))
+    (concat
+     (if reviews "The review task returned no usable result." "The main agent made no matching review task call.")
+     (format " Saw %d task %s (agents: %s)." count (if (= count 1) "call" "calls")
+             (if names (string-join (sort names #'string<) ", ") "none"))
+     (when reviews (concat " Review calls: " (string-join (sort reviews #'string<) "; ") ".")))))
 
 (defun omacs-mr-agent--finish-round (session ref round fallback)
   (omacs-session-put session :mr-round nil)
   (unless (omacs-mr-agent--round-state-accepted round)
     (let ((reason (or (omacs-mr-agent--round-state-failure round) fallback
-                      "The main agent made no matching review task call")))
+                      (omacs-mr-agent--task-diagnostic session round))))
       (condition-case err
           (omacs-mr-doc-record-round-failure
            (omacs-mr-agent--round-state-file round) (omacs-mr-agent--round-state-number round)

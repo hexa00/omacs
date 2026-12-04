@@ -253,6 +253,105 @@
         (should (string-search "Reviewed by the project's definition of review-agent." summary)))
       (should (omacs-session-tool-call session "manual-project")))))
 
+(defun omacs-mr-agent-test--task-replay (wire-schema output &optional sequence agent)
+  (let* ((agent (or agent "review-agent"))
+         (arguments (append (list :agent agent) (when wire-schema (list :outputSchema wire-schema))))
+         (row (append (list :agent agent :exitCode 0 :output "The reviewer's fallback prose.")
+                      (when output (list :structuredOutput (list :status "valid" :data output)))))
+         (start `("in" (:type "tool_execution_start" :toolCallId "review-task" :toolName "task" :args ,arguments)))
+         (end `("in" (:type "tool_execution_end" :toolCallId "review-task" :toolName "task"
+                       :result (:details (:results ,(vector row)))))))
+    (apply #'omacs-test-synthetic-fixture
+           (append
+            '(("in" (:type "response" :command "get_state" :id "identity" :success t
+                     :data (:sessionId "review-replay" :sessionFile "REVIEW_JOURNAL")))
+              ("out" (:type "prompt" :id "review" :message "Review this merge request"))
+              ("in" (:type "response" :command "prompt" :id "review" :success t :data (:agentInvoked t)))
+              ("in" (:type "agent_start")))
+            (pcase sequence
+              ('completed (list end))
+              ('multiple
+               (list `("in" (:type "tool_execution_end" :toolCallId "invalid-task" :toolName "task"
+                             :result (:details (:results [(:agent ,agent :exitCode 0 :structuredOutput
+                                                              (:status "valid" :data (:verdict "Incomplete")))]))))
+                     start end
+                     `("in" (:type "tool_execution_end" :toolCallId "second-task" :toolName "task"
+                             :result (:details (:results ,(vector row)))))))
+              ('retry
+               (list '("in" (:type "message_update" :messageId "attempt" :message (:role "assistant")
+                             :assistantMessageEvent
+                             (:type "toolcall_start" :contentIndex 0
+                              :block (:type "toolCall" :id "review-task" :name "task"))))
+                     start
+                     '("in" (:type "message_update" :messageId "attempt" :message (:role "assistant")
+                             :assistantMessageEvent (:type "start" :message (:role "assistant" :content []))))
+                     end))
+              (_ (list start end)))
+            '(("in" (:type "agent_end" :messages []))
+              ("in" (:type "prompt_result" :id "review" :agentInvoked t :status "completed" :sessionSettled t)))))))
+
+(ert-deftest omacs-mr-agent-test-replays-review-task-wire-variants ()
+  (let* ((schema omacs-mr-agent--schema)
+         (reordered (append (cddr schema) (list (car schema) (cadr schema))))
+         (result '(:summary "Structured review" :verdict "Needs attention" :positives []
+                    :issues [(:title "Finding" :severity "suggestion" :file "invoice.py"
+                              :line_start 20 :line_end 20 :explanation "Inspect this line."
+                              :flow "" :walkthrough [] :suggestion "Change the return statement.")]
+                    :previous [])))
+    (should-not (equal (omacs-test--json-text reordered) (omacs-test--json-text schema)))
+    (dolist (spec (list (list 'reordered reordered result)
+                        (list 'encoded (omacs-test--json-text schema) result)
+                        (list 'omitted nil result)
+                        '(prose nil nil nil "review-task: status ok, structured result absent")
+                        '(invalid nil (:verdict "Missing required fields") nil "review result.summary is required")
+                        (list 'completed nil result 'completed)
+                        (list 'retry nil result 'retry)
+                        (list 'multiple nil result 'multiple)
+                        (list 'other nil result nil
+                              "The main agent made no matching review task call. Saw 1 task call (agents: another-agent)."
+                              "another-agent")))
+      (pcase-let* ((`(,variant ,wire ,data ,sequence ,failure ,agent)
+                     (take 6 (append spec '(nil nil nil))))
+                   (fixture (omacs-mr-agent-test--task-replay wire data sequence agent)))
+        (ert-info ((format "Replay variant: %s" variant))
+          (unwind-protect
+              (omacs-mr-agent-test--with-review fixture
+                (let* ((session (omacs-mr-agent-test--start))
+                       (ref omacs-mr-agent-test--ref)
+                       events
+                       (listener
+                        (lambda (changed kind call)
+                          (when (and (eq changed session) (eq kind 'tool-call)
+                                     (equal (omacs-tool-call-id call) "review-task"))
+                            (push (cons (omacs-tool-call-status call) call) events))))
+                       (omacs-session-change-functions (cons listener omacs-session-change-functions)))
+                  (omacs-mr-agent-test--ticket (omacs-mr-agent-review ref omacs-mr-agent-test--context))
+                  (when (eq sequence 'multiple)
+                    (should (string-search "Ignored a second valid result in round 1. Task call ~second-task~."
+                                           (omacs-mr-agent-test--history)))
+                    (should-not (string-search "Task call ~invalid-task~." (omacs-mr-agent-test--history)))
+                    (should (= (length (plist-get (omacs-mr-agent-test--doc) :issues)) 1)))
+                  (when (eq sequence 'completed)
+                    (should (eq (caar (last events)) 'ok)))
+                  (when (eq sequence 'retry)
+                    (let ((abandoned (assq 'unknown events)) (finished (assq 'ok events)))
+                      (should abandoned)
+                      (should finished)
+                      (should-not (eq (cdr abandoned) (cdr finished)))))
+                  (if failure
+                      (progn
+                        (should (string-search failure (omacs-mr-agent-test--history)))
+                        (should-not (plist-get (omacs-mr-agent-test--doc) :round))
+                        (should-not (plist-get (omacs-mr-agent-test--doc) :issues))
+                        (when (memq variant '(prose invalid))
+                          (let ((text (omacs-mr-agent-test--text (omacs-mr-doc-path ref))))
+                            (should (string-search "** Unstructured review" text))
+                            (should (string-search "The reviewer's fallback prose." text)))))
+                    (should (string-search "Task call ~review-task~." (omacs-mr-agent-test--history)))
+                    (should (string-search "Structured review" (omacs-mr-agent-test--text (omacs-mr-doc-path ref))))
+                    (should (= (plist-get (omacs-mr-agent-test--issue "I1") :line-start) 20)))))
+            (delete-file fixture)))))))
+
 (defun omacs-mr-agent-test--session (&optional journal label directory)
   (let ((path (or directory default-directory)))
     (omacs-session--make :root path :cwd path :file journal :label (or label omacs-mr-agent-test--label)
