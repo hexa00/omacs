@@ -167,6 +167,8 @@ Frames that may carry secrets and large frames are logged without payloads."
   :type 'boolean)
 
 (autoload 'omacs-sched "omacs-sched" "Show the scheduled task list." t)
+(autoload 'omacs-mr "omacs-mr" "Show the open GitLab merge requests." t)
+(autoload 'omacs-mr-open "omacs-mr" "Open the review of a merge request." t)
 
 ;;;###autoload
 (autoload 'omacs-command-map "omacs" "Keymap for omacs commands." nil 'keymap)
@@ -201,6 +203,8 @@ Frames that may carry secrets and large frames are logged without payloads."
                        ("g" "Sub-agents" omacs-agents)
                        ("o" "Todos" omacs-todos)
                        ("s" "Scheduled tasks" omacs-sched)
+                       ("v" "Merge requests" omacs-mr)
+                       ("V" "Open merge request" omacs-mr-open)
                        ("." "Menu" omacs-menu)))
       (keymap-set map (car binding) (cons (cadr binding) (caddr binding))))
     map)

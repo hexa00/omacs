@@ -881,7 +881,8 @@ from `omacs-command-map'; a menu-only entry specifies both explicitly."
                             :description (lambda () (omacs-menu--mode-label "Auto retry" #'omacs-session-auto-retry-enabled)))
    (omacs-toggle-auto-compaction "7" "Auto compact"
                                  :description (lambda () (omacs-menu--mode-label "Auto compact" #'omacs-session-auto-compaction-enabled))))
-  ("Agents" omacs-agents omacs-btw omacs-todos omacs-sched (omacs-goal "G" "Goal"))
+  ("Agents" omacs-agents omacs-btw omacs-todos omacs-sched omacs-mr omacs-mr-open
+   (omacs-goal "G" "Goal"))
   ("Requests" omacs-respond omacs-approve omacs-deny)))
 
 (provide 'omacs-menu)

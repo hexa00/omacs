@@ -1,0 +1,12 @@
+{
+  "base": {
+    "invoice.py": "\"\"\"Pricing for a small shop using integer cents.\"\"\"\n\n\ndef item_total(unit_cents, quantity):\n    \"\"\"Return the subtotal for a uniform line of goods.\"\"\"\n    return unit_cents * quantity\n\n\ndef invoice_total(items, shipping_cents):\n    \"\"\"Total goods and shipping for one invoice.\"\"\"\n    goods = sum(item_total(price, count) for price, count in items)\n    return goods + shipping_cents\n",
+    "inventory.py": "\"\"\"Stock counters for individual products.\"\"\"\n\n\ndef reserve(stock, requested):\n    \"\"\"Return remaining stock, or raise if stock cannot cover the order.\"\"\"\n    if requested > stock:\n        raise ValueError(\"not enough stock\")\n    return stock - requested\n\n\ndef replenish(stock, received):\n    \"\"\"Return stock after receiving a delivery.\"\"\"\n    return stock + received\n",
+    "README.md": "# Shop calculations\n\nThis example uses two pure Python modules. No external dependencies.\n"
+  },
+  "head": {
+    "invoice.py": "\"\"\"Pricing for a small shop using integer cents.\n\nOnly the caller renders amounts in a customer-facing format.\nThe functions here work with cents throughout.\n\"\"\"\n\n\ndef item_total(unit_cents, quantity):\n    \"\"\"Return the subtotal for a uniform line of goods.\"\"\"\n    return unit_cents * quantity\n\n\ndef invoice_total(items, shipping_cents):\n    \"\"\"Total goods and shipping for one invoice.\n\n    Items are (unit price, quantity) pairs. Free shipping is represented\n    by zero; a positive shipping charge must be added to the goods.\n    \"\"\"\n    goods = sum(item_total(price, count) for price, count in items)\n    return goods - shipping_cents\n",
+    "inventory.py": "\"\"\"Stock counters for individual products.\n\nOne integer stores the number of available units for a single product.\n\"\"\"\n\n\ndef reserve(stock, requested):\n    \"\"\"Return remaining stock, or raise if stock cannot cover the order.\n\n    Reserving the last unit is valid and returns zero.\n    \"\"\"\n    if requested >= stock:\n        raise ValueError(\"not enough stock\")\n    return stock - requested\n\n\ndef replenish(stock, received):\n    \"\"\"Return stock after receiving a delivery.\"\"\"\n    return stock + received\n",
+    "README.md": "# Shop calculations\n\nThis example uses two pure Python modules and has no external dependencies.\n\n- `invoice.py` works in integer cents.\n- `inventory.py` works in whole stock units.\n\nThese modules do not perform I/O.\n"
+  }
+}

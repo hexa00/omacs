@@ -18,7 +18,7 @@ for test in "$here"/*-test.el; do
 done
 
 # The suite's process and frame tests take longer on a loaded machine.
-limit=${OMACS_WINDOWS_TIMEOUT:-180s}
+limit=${OMACS_WINDOWS_TIMEOUT:-360s}
 if xvfb-run -a -s '-screen 0 1920x1080x24' timeout --verbose --kill-after=5s "$limit" \
     "${EMACS:-emacs}" -Q --init-directory "$work/init" --fg-daemon="$work/server" \
     "$@" -f omacs-window-test-run; then

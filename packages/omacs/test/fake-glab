@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${EMACS:-emacs}" -Q --batch -l "$(dirname "$0")/fake-glab.el" -- "$@"
