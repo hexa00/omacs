@@ -25,7 +25,6 @@ compile:
 	    --eval '(setq byte-compile-error-on-warn t)' \
 	    -f batch-byte-compile "$$tmp/src/"*.el
 
-# This private repository has no public URL; print but allow that diagnostic only.
 lint:
 	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  $(EMACS) -Q --batch --init-directory "$$tmp" -l checkdoc \
@@ -36,7 +35,7 @@ lint:
 	    --eval '(add-to-list (quote package-archives) (cons "melpa" "https://melpa.org/packages/"))' \
 	    --eval '(package-initialize)' \
 	    --eval '(unless (require (quote package-lint) nil t) (condition-case err (progn (package-refresh-contents) (package-install (quote package-lint))) (error (message "Skipping package-lint: %s" (error-message-string err)))))' \
-	    --eval '(when (require (quote package-lint) nil t) (with-temp-buffer (insert-file-contents "omacs.el" t) (emacs-lisp-mode) (let (failed) (pcase-dolist (`(,line ,col ,type ,text) (package-lint-buffer)) (message "omacs.el:%d:%d: %s: %s" line col type text) (unless (equal text "Package should have a Homepage or URL header.") (setq failed t))) (when failed (kill-emacs 1)))))'
+	    --eval '(when (require (quote package-lint) nil t) (with-temp-buffer (insert-file-contents "omacs.el" t) (emacs-lisp-mode) (let (failed) (pcase-dolist (`(,line ,col ,type ,text) (package-lint-buffer)) (message "omacs.el:%d:%d: %s: %s" line col type text) (setq failed t)) (when failed (kill-emacs 1)))))'
 
 test-windows:
 	EMACS='$(EMACS)' test/windows/run
