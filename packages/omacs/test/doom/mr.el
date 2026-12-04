@@ -21,7 +21,7 @@
 (ert-deftest omacs-doom-mr-popup-rules ()
   (should (bound-and-true-p +popup-mode))
   (let ((ignore-pattern "^\\*omacs-mr\\(?:-diff\\|-send\\)?[:*]"))
-    (dolist (name '("*omacs-mr*" "*omacs-mr: backend!42*"
+    (dolist (name '("*omacs-mr: backend*" "*omacs-mr: backend!42*"
                     "*omacs-mr-diff: backend!42*" "*omacs-mr-send: backend!42*"))
       (should (string-match-p ignore-pattern name))
       (should (equal (omacs-doom-mr--popup-rule name) '(nil))))

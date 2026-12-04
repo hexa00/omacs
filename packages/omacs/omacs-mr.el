@@ -5,9 +5,10 @@
 
 ;;; Commentary:
 
-;; `omacs-mr' lists open merge requests.  `omacs-mr-open' opens one by
-;; reference.  A review uses an Org document, a linked worktree and an
-;; ordinary omacs conversation.  Only the preview can send to GitLab.
+;; `omacs-mr' lists open merge requests in the current repository.
+;; `omacs-mr-open' opens one by reference.  A review uses an Org document,
+;; a linked worktree and an ordinary omacs conversation.  Only the preview
+;; can send to GitLab.
 
 ;;; Code:
 
@@ -60,7 +61,7 @@ and restore its previous configuration on leaving."
   :group 'omacs-mr)
 
 (cl-defstruct (omacs-mr--review (:constructor omacs-mr--make-review))
-  ref repository remote projects mr record state document map threads
+  ref repository remote mr record state document map threads
   notice readonly blocker opening updating round-starting ended send editors)
 
 (cl-defstruct (omacs-mr--preview (:constructor omacs-mr--make-preview))
@@ -74,11 +75,10 @@ and restore its previous configuration on leaving."
 (defvar-local omacs-mr--editor-id nil)
 (defvar-local omacs-mr--preview nil)
 (defvar-local omacs-mr--preview-stamp nil)
-(defvar-local omacs-mr--list-repositories nil)
-(defvar-local omacs-mr--list-results nil)
-(defvar-local omacs-mr--list-accounts nil)
+(defvar-local omacs-mr--list-repository nil)
+(defvar-local omacs-mr--list-project nil)
+(defvar-local omacs-mr--list-account nil)
 (defvar-local omacs-mr--list-rows nil)
-(defvar-local omacs-mr--list-labels nil)
 (defvar-local omacs-mr--list-error nil)
 (defvar-local omacs-mr--list-time nil)
 (defvar-local omacs-mr--list-reading nil)
@@ -159,8 +159,7 @@ and restore its previous configuration on leaving."
   (or (and (file-exists-p (omacs-mr--file review))
            (plist-get (omacs-mr--document review) :label))
       (let ((ref (omacs-mr--review-ref review)))
-        (format "%s!%d" (omacs-mr--label-project
-                          (plist-get ref :project) (or (omacs-mr--review-projects review) (omacs-mr--projects)))
+        (format "%s!%d" (omacs-mr--label-project (plist-get ref :project) (omacs-mr--projects review))
                 (plist-get ref :iid)))))
 
 (defun omacs-mr--record (review properties &optional remove)
@@ -198,18 +197,61 @@ and restore its previous configuration on leaving."
 
 ;;; List
 
-(defun omacs-mr--scan (force callback)
-  (omacs-mr-git-scan (expand-file-name "repositories.eld" omacs-mr-state-directory)
-                     force callback))
+(defun omacs-mr--scan-cache ()
+  (expand-file-name "repositories.eld" omacs-mr-state-directory))
 
-(defun omacs-mr--repository-projects (repositories)
-  (delete-dups
-   (cl-loop for repository in repositories append
-            (mapcar (lambda (remote) (plist-get remote :project)) (plist-get repository :remotes)))))
+(defun omacs-mr--scan (callback)
+  (omacs-mr-git-scan (omacs-mr--scan-cache) nil callback))
 
-(defun omacs-mr--projects ()
-  (when-let* ((buffer (get-buffer "*omacs-mr*")))
-    (omacs-mr--repository-projects (buffer-local-value 'omacs-mr--list-repositories buffer))))
+(defun omacs-mr--projects (review)
+  (cons (plist-get (omacs-mr--review-ref review) :project)
+        (append (omacs-mr-git-cached-projects (omacs-mr--scan-cache))
+                (cl-loop for ref being the hash-keys of omacs-mr--reviews
+                         collect (plist-get ref :project)))))
+
+(defun omacs-mr--list-buffers ()
+  (cl-remove-if-not (lambda (buffer)
+                      (with-current-buffer buffer (derived-mode-p 'omacs-mr-list-mode)))
+                    (buffer-list)))
+
+(defun omacs-mr--list-buffer (repository)
+  (when repository
+    (cl-find repository (omacs-mr--list-buffers) :test #'equal
+             :key (lambda (buffer) (buffer-local-value 'omacs-mr--list-repository buffer)))))
+
+(defun omacs-mr--make-list-buffer (repository)
+  (let* ((basename (file-name-nondirectory repository))
+         (buffers (cl-remove-if-not
+                   (lambda (buffer)
+                     (when-let* ((path (buffer-local-value 'omacs-mr--list-repository buffer)))
+                       (equal basename (file-name-nondirectory path))))
+                   (omacs-mr--list-buffers)))
+         (paths (cons repository (mapcar (lambda (buffer)
+                                           (buffer-local-value 'omacs-mr--list-repository buffer))
+                                         buffers)))
+         (buffer (generate-new-buffer (format "*omacs-mr: %s*" (omacs-mr--label-project repository paths)))))
+    (dolist (existing buffers)
+      (with-current-buffer existing
+        (rename-buffer (format "*omacs-mr: %s*" (omacs-mr--label-project omacs-mr--list-repository paths)) t)))
+    (with-current-buffer buffer
+      (omacs-mr-list-mode)
+      (setq-local omacs-mr--list-repository repository
+                  default-directory (file-name-as-directory repository)))
+    buffer))
+
+(defun omacs-mr--session-reference-here ()
+  (and omacs-buffer-session (omacs-mr-agent-session-reference omacs-buffer-session)))
+
+(defun omacs-mr--repository-here ()
+  (or omacs-mr--list-repository
+      (when-let* ((review (or omacs-mr--current
+                             (when-let* ((ref (omacs-mr--session-reference-here)))
+                               (omacs-mr--review ref)))))
+        (when-let* ((repository (or (plist-get (omacs-mr--review-record review) :repository)
+                                   (omacs-mr--review-repository review)))
+                    ((not (file-remote-p repository))))
+          (directory-file-name (file-truename repository))))
+      (omacs-mr-git-repository default-directory)))
 
 (defun omacs-mr--list-cleanup ()
   (dolist (timer (list omacs-mr--list-timer omacs-mr--list-clock))
@@ -258,90 +300,69 @@ and restore its previous configuration on leaving."
 
 (defun omacs-mr--list-format ()
   (let* ((window (get-buffer-window (current-buffer) t))
-         (width (if window (window-body-width window) 120))
-         (project-width (min 26 (max 8 (or (cl-loop for label being the hash-values of omacs-mr--list-labels
-                                                    maximize (string-width label)) 0)))))
-    (vector (list "Project" project-width t)
-            (list "MR" 7 (apply-partially #'omacs-mr--list-compare "MR"))
-            (list "Title" (max 22 (- width (+ project-width 73))) t)
+         (width (if window (window-body-width window) 120)))
+    (vector (list "MR" 7 (apply-partially #'omacs-mr--list-compare "MR"))
+            (list "Title" (max 22 (- width 88)) t)
             '("Author" 9 t)
             (list "Updated" 7 (apply-partially #'omacs-mr--list-compare "Updated"))
             '("Status" 24 t)
             (list "Notes" 5 (apply-partially #'omacs-mr--list-compare "Notes") :right-align t)
             '("Review" 29 t))))
 
-(defun omacs-mr--list-account (host)
-  (or (gethash host omacs-mr--list-accounts)
-      (cl-loop for key being the hash-keys of omacs-mr--list-accounts using (hash-values info)
-               when (omacs-mr--same-host-p host key) return info)))
-
-(defun omacs-mr--list-account-name (host)
-  (plist-get (plist-get (omacs-mr--list-account host) :data) :username))
+(defun omacs-mr--list-account-name ()
+  (plist-get (plist-get omacs-mr--list-account :data) :username))
 
 (defun omacs-mr--list-display-p (ref row)
   (or (not (plist-get ref :iid))
       (and (not (and omacs-mr--list-hide-drafts (plist-get row :draft)))
            (or (not omacs-mr--list-mine)
-               (when-let* ((name (omacs-mr--list-account-name (plist-get ref :host))))
+               (when-let* ((name (omacs-mr--list-account-name)))
                  (cl-some (lambda (person) (equal (plist-get person :username) name))
                           (append (plist-get row :reviewers) (plist-get row :assignees))))))))
 
-(defun omacs-mr--list-project-label (ref)
-  (or (gethash (cons (plist-get ref :host) (plist-get ref :project)) omacs-mr--list-labels)
-      (plist-get ref :project) ""))
-
 (defun omacs-mr--list-entry (ref row)
-  (let ((project (omacs-mr--list-project-label ref)))
-    (list ref
-          (if-let* ((iid (plist-get ref :iid)))
-              (let ((columns
-                     (vector project (format "!%d" iid) (omacs-mr--title (plist-get row :title))
-                             (or (plist-get (plist-get row :author) :username) "")
-                             (omacs-mr--list-age (plist-get row :updated-at))
-                             (string-replace "_" " " (or (plist-get row :merge-status) ""))
-                             (number-to-string (or (plist-get row :notes-count) 0))
-                             (omacs-mr--list-review ref row))))
-                (when (plist-get row :draft)
-                  (dotimes (index (length columns))
-                    (let ((value (copy-sequence (aref columns index))))
-                      (add-face-text-property 0 (length value) 'shadow t value)
-                      (aset columns index value))))
-                columns)
-            (vector (propertize project 'face 'shadow) ""
-                    (omacs-mr--title (plist-get row :message)) "" "" "" "" "")))))
+  (list ref
+        (if-let* ((iid (plist-get ref :iid)))
+            (let ((columns
+                   (vector (format "!%d" iid) (omacs-mr--title (plist-get row :title))
+                           (or (plist-get (plist-get row :author) :username) "")
+                           (omacs-mr--list-age (plist-get row :updated-at))
+                           (string-replace "_" " " (or (plist-get row :merge-status) ""))
+                           (number-to-string (or (plist-get row :notes-count) 0))
+                           (omacs-mr--list-review ref row))))
+              (when (plist-get row :draft)
+                (dotimes (index (length columns))
+                  (let ((value (copy-sequence (aref columns index))))
+                    (add-face-text-property 0 (length value) 'shadow t value)
+                    (aset columns index value))))
+              columns)
+          (vector "" (omacs-mr--title (plist-get row :message)) "" "" "" "" ""))))
 
 (defun omacs-mr--list-print (id columns)
   (if (plist-get id :iid) (tabulated-list-print-entry id columns)
     (let ((begin (point))
-          (label (aref columns 0))
+          (project (plist-get id :project))
           (inhibit-read-only t))
       (insert " ")
-      (unless (string-empty-p label) (insert label " · "))
-      (insert (aref columns 2) "\n")
+      (when project (insert (propertize (file-name-nondirectory project) 'face 'shadow) " · "))
+      (insert (aref columns 1) "\n")
       (add-text-properties begin (point) `(tabulated-list-id ,id tabulated-list-entry ,columns)))))
 
 (defun omacs-mr--list-header ()
-  (let ((hosts nil) (open 0) (represented (make-hash-table :test #'equal)))
-    (maphash (lambda (ref row)
-               (when (plist-get ref :iid)
-                 (cl-incf open)
-                 (cl-pushnew (plist-get ref :host) hosts :test #'equal)
-                 (puthash (plist-get row :directory) t represented)))
-             omacs-mr--list-rows)
-    (setq hosts (or (sort hosts #'string<) omacs-mr-hosts))
+  (let ((host (plist-get omacs-mr--list-project :host))
+        (project (plist-get omacs-mr--list-project :project))
+        (open (cl-loop for ref being the hash-keys of omacs-mr--list-rows
+                       count (plist-get ref :iid))))
     (string-join
      (delq nil
            (list (or omacs-mr--list-error
-                     (mapconcat (lambda (host)
-                                  (let ((account (omacs-mr--list-account host)))
-                                    (cond ((plist-get account :ok)
-                                           (format "%s as %s" host (omacs-mr--list-account-name host)))
-                                          ((memq (plist-get account :status) '(401 403))
-                                           (format "not logged in to %s · glab auth login" host))
-                                          (t host))))
-                                hosts "; "))
-                 (format "%d open in %d of %d repositories" open (hash-table-count represented)
-                         (length omacs-mr--list-repositories))
+                     (cond ((plist-get omacs-mr--list-account :ok)
+                            (format "%s as %s" host (omacs-mr--list-account-name)))
+                           ((memq (plist-get omacs-mr--list-account :status) '(401 403))
+                            (format "not logged in to %s · glab auth login" host))
+                           (t host)))
+                 project
+                 (format "%d open" open)
                  (when omacs-mr--list-mine "assigned to me / reviewing")
                  (when omacs-mr--list-hide-drafts "drafts hidden")
                  (if omacs-mr--list-reading "reading…"
@@ -366,60 +387,80 @@ and restore its previous configuration on leaving."
            (cancel-timer omacs-mr--list-clock)
            (setq omacs-mr--list-clock nil)))))
 
-(defun omacs-mr--list-project (repo)
-  (cl-find-if (lambda (remote)
-                (cl-some (lambda (host) (omacs-mr--same-host-p host (plist-get remote :host)))
-                         omacs-mr-hosts))
-              (plist-get repo :remotes)))
+(defun omacs-mr--listed-remote-p (remote)
+  (cl-some (lambda (host) (omacs-mr--same-host-p host (plist-get remote :host)))
+           omacs-mr-hosts))
+
+(defun omacs-mr--project-reference (data)
+  (when-let* ((project (plist-get data :project))
+              (remote (omacs-mr-git-parse-remote (or (plist-get data :web-url) ""))))
+    (list :host (plist-get remote :host) :project project)))
 
 (defun omacs-mr--list-reference (row fallback)
   (or (omacs-mr-gitlab-parse-reference (or (plist-get row :web-url) "") fallback)
       (omacs-mr-gitlab-parse-reference (or (plist-get row :reference) "") fallback)
       (omacs-mr--ref (plist-get fallback :host) (plist-get fallback :project) (plist-get row :iid))))
 
-(defun omacs-mr--list-rebuild ()
-  (let ((projects (omacs-mr--repository-projects omacs-mr--list-repositories))
-        (multiple (> (length omacs-mr-hosts) 1))
-        (resolved (make-hash-table :test #'equal)))
-    (clrhash omacs-mr--list-rows)
-    (clrhash omacs-mr--list-labels)
-    (dolist (repository omacs-mr--list-repositories)
-      (let* ((directory (plist-get repository :directory))
-             (result (gethash directory omacs-mr--list-results))
-             (fallback (omacs-mr--list-project repository))
-             (rows (plist-get result :data))
-             (ref (if rows (omacs-mr--list-reference (car rows) fallback) fallback))
-             (host (plist-get ref :host))
-             (project (plist-get ref :project))
-             (pair (cons host project))
-             (remote (omacs-mr-git-find-remote (plist-get repository :remotes) host project)))
-        (puthash pair (concat (and multiple (concat host "/"))
-                              (omacs-mr--label-project project projects)) omacs-mr--list-labels)
-        (cond
-         ((not result))
-         ((not (plist-get result :ok))
-          (omacs-mr--list-message ref directory (omacs-mr--error result)))
-         ((not (plist-get remote :remote))
-          (omacs-mr--list-message ref directory
-                                 (omacs-mr--remote-reason ref remote)))
-         ((not (gethash pair resolved))
-          (puthash pair directory resolved)
-          (dolist (row rows)
-            (puthash (omacs-mr--list-reference row fallback)
-                     (plist-put row :directory directory) omacs-mr--list-rows))
-          (when (plist-get result :next-page)
-            (omacs-mr--list-message ref directory "older open merge requests are not shown"))))))
-    (omacs-mr--list-redraw)))
-
-(defun omacs-mr--list-message (ref directory reason)
-  (puthash (list :host (plist-get ref :host) :project (plist-get ref :project)
-                 :failure directory)
+(defun omacs-mr--list-message (project reason)
+  (puthash (list :project (plist-get project :project) :message t)
            (list :message reason) omacs-mr--list-rows))
 
-(defun omacs-mr--list-empty (reason)
+(defun omacs-mr--list-finish (project account result)
+  (setq omacs-mr--list-project project
+        omacs-mr--list-account account
+        omacs-mr--list-reading nil
+        omacs-mr--list-time (current-time))
   (clrhash omacs-mr--list-rows)
-  (omacs-mr--list-message nil nil reason)
+  (if-let* ((reason (omacs-mr--error result)))
+      (omacs-mr--list-message project reason)
+    (dolist (row (plist-get result :data))
+      (puthash (omacs-mr--ref (plist-get project :host) (plist-get project :project) (plist-get row :iid))
+               row omacs-mr--list-rows))
+    (when (plist-get result :next-page)
+      (omacs-mr--list-message project "older open merge requests are not shown")))
   (omacs-mr--list-redraw))
+
+(defun omacs-mr--list-ref-for-remote (remote)
+  (list :host (plist-get remote :host) :project (plist-get remote :project)))
+
+(defun omacs-mr--list-fetch (repository remotes callback)
+  (let* ((allowed (cl-remove-if-not #'omacs-mr--listed-remote-p remotes))
+         (fallback (omacs-mr--list-ref-for-remote (car allowed))))
+    (cl-labels ((finish (project account result)
+                  (let ((match (and (plist-get result :ok)
+                                    (omacs-mr--match-remote (list :remotes allowed) project))))
+                    (when (and match (not (plist-get match :remote)))
+                      (setq result (list :error (omacs-mr--remote-reason project match))))
+                    (funcall callback project account result)))
+                (received (account result)
+                  (cond
+                   ((plist-get result :data)
+                    (finish (omacs-mr--list-reference (car (plist-get result :data)) fallback)
+                            account result))
+                   ((and (plist-get result :ok)
+                         (cdr (delete-dups (mapcar #'omacs-mr--list-ref-for-remote remotes))))
+                    ;; With no rows, the response cannot identify the project glab chose.
+                    (omacs-mr-gitlab-project
+                     repository
+                     (lambda (metadata)
+                       (if-let* ((project (omacs-mr--project-reference (plist-get metadata :data))))
+                           (finish project account result)
+                         (funcall callback fallback account
+                                  (list :error (or (omacs-mr--error metadata)
+                                                   "glab cannot resolve the project")))))))
+                   (t (finish fallback account result)))))
+      (if allowed
+          (omacs-mr-gitlab-user repository nil
+            (lambda (account)
+              (omacs-mr-gitlab-list repository (apply-partially #'received account))))
+        (funcall callback nil nil
+                 (list :error
+                       (format "No remote on omacs-mr-hosts (%s); remote hosts: %s"
+                               (string-join omacs-mr-hosts ", ")
+                               (if remotes
+                                   (string-join (delete-dups (mapcar (lambda (remote) (plist-get remote :host))
+                                                                     remotes)) ", ")
+                                 "none"))))))))
 
 (defun omacs-mr--parallel (items start finish)
   "Run START on ITEMS with a completion function, then call FINISH."
@@ -435,67 +476,28 @@ and restore its previous configuration on leaving."
                 (done () (cl-decf active) (pump)))
       (pump))))
 
-(defun omacs-mr--list-fetch (buffer repositories)
-  (let ((jobs (append (mapcar (lambda (host) (cons 'user host)) omacs-mr-hosts)
-                      (mapcar (lambda (repo) (cons 'list (plist-get repo :directory))) repositories))))
-    (omacs-mr--parallel
-     jobs
-     (lambda (job done)
-       (let ((target (cdr job)))
-         (cl-labels ((receive (result)
-                       (when (buffer-live-p buffer)
-                         (with-current-buffer buffer
-                           (if (eq (car job) 'user)
-                               (progn (puthash target result omacs-mr--list-accounts)
-                                      (omacs-mr--list-redraw))
-                             (puthash target result omacs-mr--list-results)
-                             (omacs-mr--list-rebuild))))
-                       (funcall done)))
-           (if (eq (car job) 'user)
-               (omacs-mr-gitlab-user nil target #'receive)
-             (omacs-mr-gitlab-list target #'receive)))))
-     (lambda ()
-       (when (buffer-live-p buffer)
-         (with-current-buffer buffer
-           (setq omacs-mr--list-reading nil omacs-mr--list-time (current-time))
-           (omacs-mr--list-rebuild)))))))
-
-(defun omacs-mr--list-refresh (&optional force)
-  (interactive "P")
+(defun omacs-mr--list-refresh ()
+  (interactive)
   (unless omacs-mr--list-reading
     (setq omacs-mr--list-error nil)
-    (cond
-     ((not (executable-find omacs-mr-glab-program))
-      (setq omacs-mr--list-error "glab not found · M-x omacs-mr-doctor")
-      (omacs-mr--list-redraw))
-     ((not (cl-some #'file-directory-p omacs-mr-repository-roots))
-      (omacs-mr--list-empty (format "No directory of omacs-mr-repository-roots exists: %s"
-                                    (string-join omacs-mr-repository-roots ", "))))
-     (t
+    (if (not (executable-find omacs-mr-glab-program))
+        (progn
+          (setq omacs-mr--list-error "glab not found · M-x omacs-mr-doctor")
+          (omacs-mr--list-redraw))
       (setq omacs-mr--list-reading t)
       (force-mode-line-update)
-      (let ((buffer (current-buffer)))
-        (omacs-mr--scan
-         force
-         (lambda (scan)
-           (when (buffer-live-p buffer)
-             (with-current-buffer buffer
-               (setq omacs-mr--list-repositories (plist-get scan :repositories))
-               (cond
-                ((omacs-mr--error scan)
-                 (setq omacs-mr--list-reading nil)
-                 (omacs-mr--list-empty (omacs-mr--error scan)))
-                (omacs-mr--list-repositories
-                 (omacs-mr--list-fetch buffer omacs-mr--list-repositories))
-                (t
-                 (setq omacs-mr--list-reading nil omacs-mr--list-time (current-time))
-                 (omacs-mr--list-empty
-                  (format "No repositories in %s at depth %d for omacs-mr-hosts (%s); hosts found: %s"
-                          (string-join omacs-mr-repository-roots ", ") omacs-mr-scan-depth
-                          (string-join omacs-mr-hosts ", ")
-                          (or (and (plist-get scan :hosts)
-                                   (mapconcat (pcase-lambda (`(,host . ,count)) (format "%s (%d)" host count))
-                                              (plist-get scan :hosts) ", ")) "none"))))))))))))))
+      (let ((buffer (current-buffer))
+            (repository omacs-mr--list-repository))
+        (cl-labels ((finish (project account result)
+                      (when (buffer-live-p buffer)
+                        (with-current-buffer buffer
+                          (when (derived-mode-p 'omacs-mr-list-mode)
+                            (omacs-mr--list-finish project account result)))))
+                    (read-remotes (remotes)
+                      (when (buffer-live-p buffer)
+                        (if (omacs-mr--error remotes) (finish nil nil remotes)
+                          (omacs-mr--list-fetch repository remotes #'finish)))))
+          (omacs-mr-git-read-remotes repository #'read-remotes))))))
 
 (defun omacs-mr--list-toggle-drafts ()
   (interactive)
@@ -511,7 +513,7 @@ and restore its previous configuration on leaving."
   (interactive)
   (let* ((ref (tabulated-list-get-id))
          (row (and ref (gethash ref omacs-mr--list-rows))))
-    (cond ((plist-get ref :iid) (omacs-mr--open ref))
+    (cond ((plist-get ref :iid) (omacs-mr--open ref omacs-mr--list-repository))
           ((plist-get row :message) (message "%s" (plist-get row :message)))
           (t (user-error "No merge request on this row")))))
 
@@ -543,10 +545,7 @@ and restore its previous configuration on leaving."
 
 (define-derived-mode omacs-mr-list-mode tabulated-list-mode "Om Merge Requests"
   "List open GitLab merge requests.\n\n\\{omacs-mr-list-mode-map}"
-  (setq omacs-mr--list-accounts (make-hash-table :test #'equal)
-        omacs-mr--list-results (make-hash-table :test #'equal)
-        omacs-mr--list-rows (make-hash-table :test #'equal)
-        omacs-mr--list-labels (make-hash-table :test #'equal)
+  (setq omacs-mr--list-rows (make-hash-table :test #'equal)
         tabulated-list-sort-key '("Updated" . nil)
         tabulated-list-printer #'omacs-mr--list-print
         tabulated-list-use-header-line nil
@@ -563,15 +562,15 @@ and restore its previous configuration on leaving."
 
 ;;;###autoload
 (defun omacs-mr ()
-  "Show open GitLab merge requests and refresh their rows."
+  "Show open GitLab merge requests for the current repository."
   (interactive)
-  (let ((buffer (get-buffer-create "*omacs-mr*")))
-    (if (or omacs-mr--current (window-dedicated-p (selected-window))
-            (and omacs-buffer-session (omacs-mr-agent-session-reference omacs-buffer-session)))
+  (let* ((repository (or (omacs-mr--repository-here)
+                         (user-error "The merge request list belongs to a local Git repository; use C-c j V to open by reference or URL")))
+         (buffer (or (omacs-mr--list-buffer repository) (omacs-mr--make-list-buffer repository))))
+    (if (or omacs-mr--current (window-dedicated-p (selected-window)) (omacs-mr--session-reference-here))
         (if-let* ((window (omacs-files-display-buffer buffer))) (select-window window)
           (user-error "No code window for the merge request list"))
       (switch-to-buffer buffer))
-    (unless (derived-mode-p 'omacs-mr-list-mode) (omacs-mr-list-mode))
     (omacs-mr--list-redraw)
     (omacs-mr--list-refresh)))
 
@@ -579,7 +578,7 @@ and restore its previous configuration on leaving."
 
 (defun omacs-mr--reference-here ()
   (or (and omacs-mr--current (omacs-mr--review-ref omacs-mr--current))
-      (and omacs-buffer-session (omacs-mr-agent-session-reference omacs-buffer-session))
+      (omacs-mr--session-reference-here)
       (when (derived-mode-p 'omacs-mr-list-mode)
         (let ((ref (tabulated-list-get-id)))
           (and (plist-get ref :iid) ref)))
@@ -591,24 +590,17 @@ and restore its previous configuration on leaving."
                                (file-in-directory-p default-directory path)))
                  return ref))))
 
-(defun omacs-mr--choices ()
-  (when-let* ((buffer (get-buffer "*omacs-mr*")))
+(defun omacs-mr--choices (repository)
+  (when-let* ((buffer (omacs-mr--list-buffer repository)))
     (with-current-buffer buffer
       (cl-loop for ref being the hash-keys of omacs-mr--list-rows
                when (plist-get ref :iid)
                collect (cons (omacs-mr--ref-name ref) ref)))))
 
-(defun omacs-mr--read-project (directory callback)
-  (if-let* (((not (file-remote-p directory)))
-            (root (locate-dominating-file directory ".git")))
-      (omacs-mr-gitlab-project
-       root
-       (lambda (result)
-         (let* ((project (plist-get result :data))
-                (remote (omacs-mr-git-parse-remote (or (plist-get project :web-url) ""))))
-           (funcall callback
-                    (and (plist-get project :project)
-                         (list :project (plist-get project :project) :host (plist-get remote :host)))))))
+(defun omacs-mr--read-project (repository callback)
+  (if repository
+      (omacs-mr-gitlab-project repository
+        (lambda (result) (funcall callback (omacs-mr--project-reference (plist-get result :data)))))
     (funcall callback nil)))
 
 (defun omacs-mr--complete-reference (parsed choices default)
@@ -627,47 +619,52 @@ and restore its previous configuration on leaving."
     (omacs-mr--ref (downcase host) project (plist-get parsed :iid))))
 
 ;;;###autoload
-(cl-defun omacs-mr-open (reference &optional (default (omacs-mr--reference-here)))
-  "Open a GitLab REFERENCE: !IID, GROUP/PROJECT!IID, or an MR URL.
+(cl-defun omacs-mr-open (reference &optional (default (omacs-mr--reference-here))
+                                  (repository (omacs-mr--repository-here)))
+  "Open a GitLab REFERENCE: !IID, IID, GROUP/PROJECT!IID, or an MR URL.
 Use DEFAULT (normally the current review) to resolve !IID.
-Interactively, offer it before completing against the merge requests
-already read by `omacs-mr'."
+Use REPOSITORY (normally the current repository) for completion and when no
+project was given.  Interactively, offer the current review before completing
+against the merge requests already read in that repository by `omacs-mr'."
   (interactive
    (let* ((default (omacs-mr--reference-here))
-          (text (and default (omacs-mr--ref-name default))))
+          (text (and default (omacs-mr--ref-name default)))
+          (repository (omacs-mr--repository-here)))
      (list (completing-read (if text (format "Merge request (default %s): " text) "Merge request: ")
-                            (omacs-mr--choices) nil nil nil nil text)
-           default)))
-  (let* ((choices (omacs-mr--choices))
+                            (omacs-mr--choices repository) nil nil nil nil text)
+           default repository)))
+  (let* ((choices (omacs-mr--choices repository))
+         (project (when-let* ((list (omacs-mr--list-buffer repository)))
+                    (buffer-local-value 'omacs-mr--list-project list)))
          (parsed (if (listp reference) reference
                    (or (omacs-mr-gitlab-parse-reference reference)
                        (user-error "Use !IID, GROUP/PROJECT!IID, or a merge request URL")))))
     (cond
      ((plist-get parsed :project)
-      (omacs-mr--open (omacs-mr--complete-reference parsed choices default)))
-     (default
-      (omacs-mr--open (omacs-mr--complete-reference
-                       (omacs-mr--ref (plist-get default :host) (plist-get default :project)
-                                      (plist-get parsed :iid))
-                       choices default)))
+      (let ((ref (omacs-mr--complete-reference parsed choices (or default project))))
+        (omacs-mr--open ref (and (equal (plist-get ref :project) (plist-get project :project))
+                                 (omacs-mr--same-host-p (plist-get ref :host) (plist-get project :host))
+                                 repository))))
+     ((or default project)
+      (let ((base (or default project)))
+        (omacs-mr--open (omacs-mr--ref (plist-get base :host) (plist-get base :project)
+                                     (plist-get parsed :iid))
+                        repository)))
      (t
       (let ((frame (selected-frame)))
         (omacs-mr--read-project
-         default-directory
+         repository
          (lambda (project)
            (when (frame-live-p frame)
              (with-selected-frame frame
                (omacs-mr--safely
                 (lambda ()
-                  (let ((base (or project
-                                  (list :project
-                                        (completing-read "GitLab project (group/project): "
-                                                         (delete-dups (mapcar (lambda (x) (plist-get (cdr x) :project))
-                                                                              choices)))))))
+                  (let ((base (or project (list :project (completing-read "GitLab project (group/project): " nil)))))
                     (omacs-mr--open (omacs-mr--complete-reference
                                      (list :host (plist-get base :host) :project (plist-get base :project)
                                            :iid (plist-get parsed :iid))
-                                     choices default))))))))))))))
+                                     choices default)
+                                    (and project repository))))))))))))))
 
 (defun omacs-mr--remote-reason (ref match)
   (if (plist-get match :remotes)
@@ -683,13 +680,11 @@ already read by `omacs-mr'."
     (if (plist-get direct :remotes) direct
       (omacs-mr-git-find-remote remotes host project omacs-mr-hosts))))
 
-(defun omacs-mr--locate (review repositories callback)
+(defun omacs-mr--locate (review repositories callback &optional current)
   (let* ((ref (omacs-mr--review-ref review))
          (preferred (omacs-mr--review-repository review))
          (candidates (cl-remove-if-not (lambda (repo) (plist-get (omacs-mr--match-remote repo ref) :remote))
-                                       repositories))
-         (listed (when-let* ((buffer (get-buffer "*omacs-mr*")))
-                   (plist-get (gethash ref (buffer-local-value 'omacs-mr--list-rows buffer)) :directory))))
+                                       repositories)))
     (cl-labels ((candidate (directory)
                   (cl-find directory candidates :test #'equal :key (lambda (repo) (plist-get repo :directory))))
                 (use (repository)
@@ -699,7 +694,6 @@ already read by `omacs-mr'."
                         (progn
                           (setf (omacs-mr--review-repository review) directory
                                 (omacs-mr--review-remote review) remote)
-                          (setf (omacs-mr--review-projects review) (omacs-mr--repository-projects repositories))
                           (omacs-mr--record review (list :repository directory :remote remote))
                           (funcall callback nil))
                       (funcall callback (omacs-mr--remote-reason ref match)))))
@@ -715,16 +709,21 @@ already read by `omacs-mr'."
                              (funcall fallback)
                            (use entry)))))))
                 (choose ()
-                  (if-let* ((repo (or (candidate listed) (car candidates)))) (use repo)
+                  (cond
+                   ((and current (not (equal preferred current)))
+                    (read-remotes current nil))
+                   ((car candidates) (use (car candidates)))
+                   (t
                     (let ((directory (read-directory-name
                                       (format "Directory of %s (not cloned automatically): " (plist-get ref :project))
                                       nil nil t)))
                       (when (file-remote-p directory)
                         (user-error "Review repositories must be local"))
-                      (read-remotes directory nil)))))
+                      (read-remotes directory nil))))))
       (if-let* ((entry (and preferred (candidate preferred))))
           (use entry)
-        (if (and preferred (file-directory-p preferred)) (read-remotes preferred #'choose)
+        (if (and preferred (file-directory-p preferred))
+            (read-remotes preferred (unless (equal preferred current) #'choose))
           (choose))))))
 
 (defun omacs-mr--closed (review)
@@ -1068,7 +1067,7 @@ already read by `omacs-mr'."
                           (lambda (fetch)
                             (omacs-mr--opening-guard review #'omacs-mr--open-fetched review frame fetch))))))))
 
-(defun omacs-mr--open (ref)
+(defun omacs-mr--open (ref &optional repository)
   (let ((review (omacs-mr--review ref))
         (frame (selected-frame)))
     (unless (omacs-mr--review-opening review)
@@ -1091,15 +1090,17 @@ already read by `omacs-mr'."
                       (omacs-mr--api review #'omacs-mr-gitlab-mr
                                      (lambda (result)
                                        (protect (lambda () (omacs-mr--open-document review frame result))))))))
-        (omacs-mr--scan
-         nil
-         (lambda (scan)
-           (protect
-            (lambda ()
-              (if-let* ((reason (omacs-mr--error scan))) (fail reason)
-                (when (frame-live-p frame)
-                  (with-selected-frame frame
-                    (omacs-mr--locate review (plist-get scan :repositories) #'located))))))))))
+        (protect
+         (lambda ()
+           (if repository (omacs-mr--locate review nil #'located repository)
+             (omacs-mr--scan
+              (lambda (scan)
+                (protect
+                 (lambda ()
+                   (if-let* ((reason (omacs-mr--error scan))) (fail reason)
+                     (when (frame-live-p frame)
+                       (with-selected-frame frame
+                         (omacs-mr--locate review (plist-get scan :repositories) #'located)))))))))))))
     review))
 
 (defun omacs-mr--threads (review &optional callback)
@@ -1231,8 +1232,8 @@ already read by `omacs-mr'."
   (when-let* ((buffer (omacs-mr--review-document review)) ((buffer-live-p buffer)))
     (with-current-buffer buffer
       (omacs-mr--document-redraw (omacs-mr-doc-read buffer))))
-  (when-let* ((list (get-buffer "*omacs-mr*")))
-    (with-current-buffer list (omacs-mr--list-redraw))))
+  (dolist (buffer (omacs-mr--list-buffers))
+    (with-current-buffer buffer (omacs-mr--list-redraw))))
 
 (defun omacs-mr--agent-changed (ref event)
   (when-let* ((review (gethash ref omacs-mr--reviews)))
@@ -3057,7 +3058,7 @@ already read by `omacs-mr'."
                               (funcall next)))))
                   (check-repositories ()
                     (allow 1)
-                    (omacs-mr--scan nil (guard #'scanned))))
+                    (omacs-mr--scan (guard #'scanned))))
         (allow (length omacs-mr-hosts))
         (unwind-protect
             (progn

@@ -99,12 +99,15 @@ options are listed in
 Optional. Needs Git 2.42 or newer. Install `glab`, run `glab auth login`
 for GitLab 16.3 or newer,
 and use a token with `read_api` to list and read MRs or `api` to send
-comments. Keep local clones under `omacs-mr-repository-roots` and install
-the `review-agent` definition (or the configured agent) under
-`~/.omp/agent/agents/`. Run `doom sync` once for the new package files,
+comments. Keep local clones under `omacs-mr-repository-roots` so Emacs
+can find them when opening by project or URL. Install the `review-agent`
+definition (or the configured agent) under `~/.omp/agent/agents/`.
+Run `doom sync` once for the new package files,
 restart Emacs, and check with `doom doctor` or `M-x omacs-mr-doctor`.
 
-`C-c j v` lists open MRs; `C-c j V` opens one by reference or URL. Each
+`C-c j v` lists open MRs for the current repository (also from a linked
+worktree); it does not scan the roots. Use `C-c j V` to open an MR by
+reference or URL, including from outside a repository. Each
 review gets a Doom workspace. Documents live in `~/src/org/reviews/`
 in this configuration; machine-local state lives in `~/.local/state/omacs-mr/`.
 If your clones are in a Syncthing folder, set `omacs-mr-worktree-directory`

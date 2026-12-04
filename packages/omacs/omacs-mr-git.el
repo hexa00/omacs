@@ -28,6 +28,8 @@
 ;;
 ;; (omacs-mr-git-run DIRECTORY ARGS CALLBACK) -> (:status EXIT :stdout TEXT
 ;;   :stderr TEXT); EXIT is 0 on success, -1 when the process cannot start.
+;; (omacs-mr-git-repository DIRECTORY) -> true path to the main repository
+;;   of DIRECTORY, or nil outside a local checkout.  Synchronous.
 ;; (omacs-mr-git-parse-remote ADDRESS) -> (:host HOST :project PROJECT) or nil.
 ;; (omacs-mr-git-read-remotes DIRECTORY CALLBACK) -> list of remotes, each
 ;;   (:name NAME :host HOST :project PROJECT); nil if none, or :error.
@@ -36,6 +38,8 @@
 ;;   and COUNTS is an alist of (HOST . NUMBER-OF-REPOSITORIES).  Repos list
 ;;   only the configured hosts and COUNTS lists all hosts found.  CACHE-FILE
 ;;   can be nil; FORCE bypasses the cache.  Cache write errors return :error.
+;; (omacs-mr-git-cached-projects CACHE-FILE) -> project paths on configured
+;;   hosts from an existing scan cache, without starting a scan.
 ;; (omacs-mr-git-find-remote REMOTES HOST PROJECT &optional ALIASES) ->
 ;;   (:remote NAME :remotes (NAME)) if unique, (:remote nil :remotes NAMES)
 ;;   otherwise.  ALIASES are known aliases of HOST listed in `omacs-mr-hosts'.
@@ -130,7 +134,7 @@
 (require 'subr-x)
 
 (defcustom omacs-mr-repository-roots '("~/src/")
-  "Directories to scan for repositories."
+  "Directories to scan for clone lookup and the review doctor."
   :type '(repeat directory)
   :group 'omacs-mr)
 
@@ -150,7 +154,7 @@
   :group 'omacs-mr)
 
 (defcustom omacs-mr-max-parallel 4
-  "Maximum number of simultaneous git or glab child processes."
+  "Maximum concurrent Git child processes and doctor host checks."
   :type 'natnum
   :group 'omacs-mr)
 
@@ -315,6 +319,22 @@ Pass CALLBACK (:status N :stdout TEXT :stderr TEXT); status -1 means git
 did not start.  ARGS is a list of strings, not a shell command."
   (omacs-mr-git--run directory args callback))
 
+(defun omacs-mr-git-repository (directory)
+  "Return the main repository of the local checkout holding DIRECTORY, or nil."
+  (unless (file-remote-p directory)
+    (let ((top (omacs-mr-git--run-sync directory '("rev-parse" "--show-toplevel") nil nil)))
+      (when (zerop (plist-get top :status))
+        (let* ((root (omacs-mr-git--true (string-remove-suffix "\n" (plist-get top :stdout))))
+               (git-dir (expand-file-name ".git" root)))
+          (if (file-directory-p git-dir) root
+            (let* ((args '("rev-parse" "--path-format=absolute" "--git-dir" "--git-common-dir"))
+                   (result (omacs-mr-git--run-sync root args nil nil)))
+              (when (zerop (plist-get result :status))
+                (pcase (omacs-mr-git--lines (plist-get result :stdout))
+                  (`(,git ,common)
+                   (if (equal git common) root
+                     (omacs-mr-git--true (file-name-directory common)))))))))))))
+
 (defun omacs-mr-git--diagnostic (args result)
   (let ((text (string-trim (plist-get result :stderr))))
     (if (string-empty-p text)
@@ -442,6 +462,17 @@ Use PREFERRED when it still matches, otherwise sort by directory.  Return
                     (puthash (car entry) (cdr entry) cache))))))
         (error (clrhash cache))))
     cache))
+
+(defun omacs-mr-git-cached-projects (file)
+  "Return the GitLab project paths of the configured hosts in scan cache FILE."
+  (let ((hosts (mapcar #'omacs-mr-git--host omacs-mr-hosts))
+        projects)
+    (maphash (lambda (_ entry)
+               (dolist (remote (cdr entry))
+                 (when (member (plist-get remote :host) hosts)
+                   (cl-pushnew (plist-get remote :project) projects :test #'equal))))
+             (omacs-mr-git--read-cache file))
+    projects))
 
 (defun omacs-mr-git--write-cache (file entries)
   (when file

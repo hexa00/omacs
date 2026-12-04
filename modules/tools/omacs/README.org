@@ -198,14 +198,18 @@ formats, schedules, and run behavior.
 Git 2.42 or newer is required. Install =glab= and run =glab auth login=
 for each GitLab host (16.3 or newer). The token needs =read_api= to list
 and read MRs, or =api= to send
-comments. Put local clones under =omacs-mr-repository-roots= and install
-the =review-agent= definition (or the agent you configure) in
+comments. Put local clones under =omacs-mr-repository-roots= so Emacs
+can find them when opening an MR by project or URL. Install the
+=review-agent= definition (or the agent you configure) in
 =~/.omp/agent/agents/=. Run =doom sync= once to pick up the new package
 files, restart Emacs, and check with =doom doctor= or
 =M-x omacs-mr-doctor=.
 
-=C-c j v= lists open MRs. =C-c j V= opens a review by reference
-(=GROUP/PROJECT!IID=, an MR URL, or =!IID= in the current project).
+=C-c j v= lists open MRs for the current repository, also from a linked
+worktree or a review. Each repository has its own list buffer; the
+list does not scan the roots. From anywhere, =C-c j V= opens a review
+by project and number (=GROUP/PROJECT!IID=) or by URL; in a repository
+it also accepts =!IID= or =IID= for that project.
 Each review opens in its own Doom workspace with the Org document,
 code, transcript and composer. =q= leaves it running; =Q= ends it and
 offers to remove the worktree.
@@ -286,8 +290,8 @@ you confirm a preview.
 
 | Option | Default | Meaning |
 |--------+---------+---------|
-| =omacs-mr-repository-roots= | =("~/src/")= | Clones or directories containing clones. |
-| =omacs-mr-scan-depth= | =4= | How deep below each root to scan. |
+| =omacs-mr-repository-roots= | =("~/src/")= | Clones or directories containing clones for reference lookup and the doctor. |
+| =omacs-mr-scan-depth= | =4= | How deep below each root to scan for clones. |
 | =omacs-mr-hosts= | =("gitlab.com")= | GitLab hosts to include. |
 | =omacs-mr-worktree-directory= | =nil= | Put worktrees here; =nil= puts each beside its clone as =NAME-mr-IID=. |
 | =omacs-mr-directory= | =nil= | Store; =nil= uses =reviews/= beside =omacs-sched-directory=. |
@@ -303,7 +307,7 @@ you confirm a preview.
 | =omacs-mr-reviewer-rules= | Design section 9.6 | Rules at the top of each round's context file. |
 | =omacs-mr-ask-for-forks= | =t= | Confirm creating or updating the worktree of a fork MR. |
 | =omacs-mr-config-patterns= | Design section 9.1 | omp configuration paths that trigger a confirmation if changed. |
-| =omacs-mr-max-parallel= | =4= | Concurrent glab calls and remote-reading Git processes. |
+| =omacs-mr-max-parallel= | =4= | Concurrent Git processes and the bound on the doctor's host checks. |
 | =omacs-mr-refresh-interval= | =300= | Seconds between refreshes while the list is visible; =nil= uses only =g=. |
 | =omacs-mr-request-timeout= | =30= | Seconds allowed for one glab call. |
 | =omacs-mr-diff-refs-timeout= | =30= | Seconds to wait for the MR's diff refs. |

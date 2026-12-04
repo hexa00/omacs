@@ -204,6 +204,7 @@
              (choice (omacs-mr-git-pick-repository repos "gitlab.test" "group/p")))
         (should (equal (mapcar (lambda (repo) (plist-get repo :directory)) repos) (list a z)))
         (should (equal (plist-get scan :hosts) '(("gitlab.test" . 2) ("other.test" . 1))))
+        (should (equal (omacs-mr-git-cached-projects cache) '("group/p")))
         (should (equal (plist-get choice :repository) (car repos)))
         (should (equal (plist-get choice :others) (cdr repos)))
         (should (equal (plist-get (omacs-mr-git-pick-repository repos "gitlab.test" "group/p" z) :repository)
