@@ -36,6 +36,13 @@
     :height 0.4 :select t :quit nil :ttl nil)
   (set-popup-rule! "^\\*omacs-\\(?:review\\|agent\\):" :ignore t)
   (set-popup-rule! "^\\*omacs-sched" :ignore t)
+  (set-popup-rule! "^\\*omacs-mr\\(?:-diff\\|-send\\)?[:*]" :ignore t)
+  (set-popup-rule! "^\\*omacs-mr-comment:"
+    :actions '(omacs-display-buffer-in-auxiliary-stack)
+    :height 0.4 :select t :quit nil :ttl nil)
+  (set-popup-rule! "^\\*omacs-mr-preview:"
+    :actions '(omacs-display-buffer-in-auxiliary-stack)
+    :height 0.3 :select t :quit t :ttl nil)
   (add-hook '+popup-create-window-hook #'+omacs--popup-parameters-h)
   ;; Doom has no restore hook before its action loses the saved slot numbers.
   (after! omacs
@@ -86,6 +93,11 @@
 (after! omacs-sched
   (map! :map omacs-sched-mode-map :localleader "" #'omacs-command-map)
   (map! :map omacs-sched-view-mode-map :localleader "" #'omacs-command-map))
+
+(after! omacs-mr
+  (map! :map omacs-mr-list-mode-map :localleader "" #'omacs-command-map)
+  (map! :map omacs-mr-review-mode-map :localleader "" #'omacs-command-map)
+  (map! :map omacs-mr-preview-mode-map :localleader "" #'omacs-command-map))
 
 (when (modulep! :completion vertico)
   (after! marginalia
@@ -150,7 +162,17 @@ something else, and when the conversation cannot be re-opened."
              (composer (omacs-composer-buffer session t)))
          (if (eq kind 'composer) composer transcript))))))
 
+(defun +omacs--save-mr-workspace-buffer (buffer)
+  "Save BUFFER if it visits a document of the review store."
+  (when (and (featurep 'omacs-mr-doc) (buffer-file-name buffer))
+    (with-current-buffer buffer
+      (when (omacs-mr-doc--store-buffer-p)
+        ;; The standard loader visits the file, running the Org guard.
+        ;; Only the save path needs to bypass the star-name filter.
+        (list 'def-buffer (buffer-name) buffer-file-name major-mode)))))
+
 (when (modulep! :ui workspaces)
+  (setq omacs-mr-display-function #'+omacs--display-mr-workspace)
   (add-hook 'omacs-session-change-functions #'+omacs--session-workspace-h)
   (add-hook 'omacs-conversation-display-functions #'+omacs--attach-pair)
   (add-hook 'omacs-auxiliary-display-functions #'+omacs--attach-window)
@@ -162,6 +184,7 @@ something else, and when the conversation cannot be re-opened."
   ;; cannot call would fail the save when Emacs is left.
   (after! persp-mode
     (add-hook 'persp-save-buffer-functions #'+omacs--save-workspace-buffer)
+    (add-hook 'persp-save-buffer-functions #'+omacs--save-mr-workspace-buffer)
     (add-hook 'persp-load-buffer-functions #'+omacs--load-workspace-buffer))
   ;; Emacs and Doom begin to save the side of a side window when a command
   ;; first makes one.  An Emacs whose side windows all came from a restored

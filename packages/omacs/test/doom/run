@@ -8,6 +8,11 @@ if [ "${OMACS_DOOM_TEST_XVFB:-}" != 1 ]; then
     OMACS_DOOM_TEST_XVFB=1 exec xvfb-run -a -s '-screen 0 1920x1080x24 -ac' "$0" "$@"
 fi
 
+case ${1:-} in
+    ''|mr) ;;
+    *) printf 'usage: %s [mr]\n' "$0" >&2; exit 2 ;;
+esac
+
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../../../.." && pwd -P)
 emacs=$(command -v emacs)
 emacsclient=$(command -v emacsclient)
@@ -96,6 +101,18 @@ fi
 exec "$(dirname -- "$0")/../checkout/packages/omacs/test/fake-omp" "$@"
 EOF
 chmod +x "$sandbox/bin/omp"
+
+# The review doctor must never contact a real GitLab from the sandbox.
+cat >"$sandbox/bin/glab" <<'EOF'
+#!/bin/sh
+case "$*" in
+    --version) printf 'glab version 1.135.0\n' ;;
+    'api --help') printf '%s\n' '--hostname --include --method --paginate --input' ;;
+    'api version '*) printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"version":"19.6.2"}\n' ;;
+    *) printf 'Unexpected glab call: %s\n' "$*" >&2; exit 98 ;;
+esac
+EOF
+chmod +x "$sandbox/bin/glab"
 
 # Never reach the real user manager, even if a test fails or doctor regresses.
 cat >"$sandbox/bin/systemctl" <<'EOF'
@@ -389,6 +406,38 @@ test_resume() {
     forget_saved_state
 }
 
+test_mr() {
+    mr_root=$sandbox/tmp/mr
+    mkdir -p "$mr_root"
+    printf 'Code window\n' >"$mr_root/code.txt"
+    # Save and load only the test's explicit persp state file.
+    load_mr='(progn (setq persp-auto-save-opt 0)
+      (load (expand-file-name "packages/omacs/test/doom/mr.el" doom-user-dir) nil t))'
+
+    grep -Fq 'glab: glab version 1.135.0' "$sandbox/install.log" &&
+        grep -Fq 'gitlab.com: GitLab 19.6.2' "$sandbox/install.log" &&
+        grep -Fq '0 repositories scanned, 0 on configured hosts, 0 resolved by glab' "$sandbox/install.log" ||
+        fail 'Doom doctor did not report GitLab review findings' "$sandbox/install.log"
+    printf 'passed doom-mr-doctor: glab, GitLab and repository findings.\n'
+
+    start_daemon "$sandbox/daemon-mr-save.log"
+    open_frame
+    expect_value "$load_mr" t 'Emacs could not load the MR test helpers'
+    expect_value '(omacs-doom-mr-run-tests)' t 'Doom MR ERT suite failed'
+    grep -E '^ *passed +[0-9]+/[0-9]+ +omacs-doom-mr-' "$daemon_log"
+    expect_value "(omacs-doom-mr-prepare-workspace \"$mr_root\")" saved \
+        'Doom did not save a guarded review document'
+    stop_daemon
+
+    start_daemon "$sandbox/daemon-mr-load.log"
+    open_frame
+    expect_value "$load_mr" t 'Emacs could not load the MR test helpers'
+    expect_value "(omacs-doom-mr-restore-workspace \"$mr_root\")" restored \
+        'Doom did not restore the guarded, dedicated review document'
+    stop_daemon
+    printf 'passed doom-mr-workspace-restore: restarted Doom restored the document and its guard.\n'
+}
+
 cd "$sandbox"
 # Emacs would use this file instead of Doom even in the absence of ~/.emacs.
 touch "$sandbox/home/.emacs.el"
@@ -413,6 +462,13 @@ grep -Fq 'Doom successfully installed!' "$sandbox/install.log" ||
 grep -Fq 'Not generating envvars file, as requested' "$sandbox/install.log" &&
     grep -Fq 'sync --env' "$sandbox/install.log" ||
     fail 'setup did not tell the user how to generate the skipped environment file' "$sandbox/install.log"
+
+printf 'Checking GitLab review in Doom...\n'
+test_mr
+if [ "${1:-}" = mr ]; then
+    printf 'Doom GitLab review integration test passed.\n'
+    exit 0
+fi
 
 printf 'Checking conversation rows without Doom word-wrap...\n'
 test_profile nil

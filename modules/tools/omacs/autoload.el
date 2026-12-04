@@ -171,6 +171,27 @@
         (omacs-popup-window-parameters-h)))))
 
 ;;;###autoload
+(defun +omacs--display-mr-workspace (label action display)
+  "Select LABEL's workspace for review ACTION, then run DISPLAY on open."
+  (pcase action
+    ('open
+     (let ((origin (+workspace-current-name)))
+       (unless (equal origin label)
+         (+workspace-switch label t)
+         (set-persp-parameter '+omacs-mr-origin origin)))
+     (funcall display))
+    ((or 'leave 'end)
+     (when (+workspace-exists-p label)
+       (let ((origin (persp-parameter '+omacs-mr-origin (+workspace-get label))))
+         (cond ((+workspace-exists-p origin) (+workspace-switch origin))
+               ((and (not (equal origin persp-nil-name))
+                     (+workspace-exists-p +workspaces-main))
+                (+workspace-switch +workspaces-main))
+               (t (persp-frame-switch persp-nil-name))))
+       (when (eq action 'end)
+         (+workspace-kill label))))))
+
+;;;###autoload
 (defun +omacs--enable-word-wrap-h ()
   "Use Doom's word wrapping in the current buffer."
   (unless (bound-and-true-p +word-wrap-mode)

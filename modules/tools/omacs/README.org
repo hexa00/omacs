@@ -193,6 +193,128 @@ reports a daemon that still runs older files. See
 [[file:../../../docs/scheduled-design.md][the scheduler design]] for file
 formats, schedules, and run behavior.
 
+* GitLab merge request review
+
+Git 2.42 or newer is required. Install =glab= and run =glab auth login=
+for each GitLab host (16.3 or newer). The token needs =read_api= to list
+and read MRs, or =api= to send
+comments. Put local clones under =omacs-mr-repository-roots= and install
+the =review-agent= definition (or the agent you configure) in
+=~/.omp/agent/agents/=. Run =doom sync= once to pick up the new package
+files, restart Emacs, and check with =doom doctor= or
+=M-x omacs-mr-doctor=.
+
+=C-c j v= lists open MRs. =C-c j V= opens a review by reference
+(=GROUP/PROJECT!IID=, an MR URL, or =!IID= in the current project).
+Each review opens in its own Doom workspace with the Org document,
+code, transcript and composer. =q= leaves it running; =Q= ends it and
+offers to remove the worktree.
+
+The store holds one =.mr.org= file per MR. Here it is
+=~/src/org/reviews/=, beside the scheduler store. The machine-local
+state and round context files are in =~/.local/state/omacs-mr/=; do not
+sync them. If a clone is in a Syncthing folder, the default worktree
+beside it is synced too. Set =omacs-mr-worktree-directory= outside the
+shared folder to keep review worktrees on this machine.
+
+A review uses paid =omp= calls. On a small test MR, a first round with
+walkthroughs took about 73 s and cost $1.00; a comment took 7 s and cost
+$0.07. Actual cost varies; idle prompt-cache refreshes can also cost
+money. =omacs-mr-max-cost= caps the whole session, not each round.
+The reviewer can run MR code without a sandbox or per-command approval,
+with access to what your shell can reach, including an authenticated
+=glab=. Review only code you trust. omacs sends comments only when
+you confirm a preview.
+
+** List
+
+| Key      | Action |
+|----------+--------|
+| =RET=    | Open the MR at point, or show the full error on an error row. |
+| =o=      | Open an MR by reference. |
+| =g=      | Refresh from GitLab. |
+| =t=      | Show or hide GitLab drafts. |
+| =m=      | Toggle MRs that name you as reviewer or assignee. |
+| =b=      | Open the MR in the browser. |
+| =s=      | Sort by the column at point. |
+| =n=, =p= | Next or previous row. |
+| =?=      | Show the buffer's keys. |
+| =q=      | Bury the list. |
+
+** Document
+
+| Key            | Action |
+|----------------+--------|
+| =n=, =p=       | Next or previous issue; show its lines in the code window. |
+| =TAB=, =S-TAB= | Fold or unfold with Org. |
+| =RET=          | Visit the issue, thread or code location, or open a web link. |
+| ~=~            | Show the issue's diff hunk. |
+| =D=            | Show the whole MR diff. |
+| =s=            | Skip the issue or undo a skip. |
+| =c=, =C=       | Draft a comment for this issue or for every open issue. A prefix on =c= asks for an instruction. |
+| =e=, =k=       | Edit a comment (or write one), or drop the draft. |
+| =v=, =V=       | Preview one comment or all drafts in the active region (all drafts without a region). |
+| =r=            | Run a review round. |
+| =U=            | Update the worktree to the MR's head. |
+| =g=            | Reread the document and GitLab; restore the review layout. |
+| =a=            | Insert an issue reference into the composer and select it. |
+| =b=            | Open the MR or the sent thread in the browser. |
+| =?=            | Show the buffer's keys. |
+| =q=, =Q=       | Leave the review or end it. |
+
+** Comment editor
+
+| Key       | Action |
+|-----------+--------|
+| =C-c C-c= | Store the Markdown as a draft. |
+| =C-c C-k= | Abandon the edit. |
+| =C-c l p= | Render the Markdown with the usual Markdown preview binding. |
+
+** Previews
+
+| Key       | Action |
+|-----------+--------|
+| =n=, =p=  | Next or previous comment. |
+| =RET=     | Go to the issue in the document. |
+| =e=, =s=  | Edit the draft or skip the issue. |
+| =g=       | Redraw and check the MR and pending draft notes. |
+| =C-c C-c= | Confirm and send the comments shown. |
+| =C-c C-k= | Stop a send before publication. |
+| =q=       | Close the preview. |
+
+** Options
+
+| Option | Default | Meaning |
+|--------+---------+---------|
+| =omacs-mr-repository-roots= | =("~/src/")= | Clones or directories containing clones. |
+| =omacs-mr-scan-depth= | =4= | How deep below each root to scan. |
+| =omacs-mr-hosts= | =("gitlab.com")= | GitLab hosts to include. |
+| =omacs-mr-worktree-directory= | =nil= | Put worktrees here; =nil= puts each beside its clone as =NAME-mr-IID=. |
+| =omacs-mr-directory= | =nil= | Store; =nil= uses =reviews/= beside =omacs-sched-directory=. |
+| =omacs-mr-state-directory= | =~/.local/state/omacs-mr/= | Machine-local state. |
+| =omacs-mr-glab-program= | ="glab"= | GitLab CLI executable. |
+| =omacs-mr-agent= | ="review-agent"= | Agent that runs the review. |
+| =omacs-mr-model= | =nil= | Main agent model; falls back to =omacs-default-model=, then omp's default. |
+| =omacs-mr-thinking= | ="low"= | Initial thinking level; =nil= uses =omacs-default-thinking=, then omp's default. |
+| =omacs-mr-approval-mode= | =nil= | Approval setting for the main agent, not the reviewer's commands; =nil= uses =omacs-approval-mode=. |
+| =omacs-mr-max-cost= | =nil= | Total session cap in dollars; =nil= is uncapped. |
+| =omacs-mr-instructions= | Design section 9.2 | System prompt text appended for the review. |
+| =omacs-mr-user-instructions= | =t= | Prepend =~/.omp/agent/APPEND_SYSTEM.md= to those instructions. |
+| =omacs-mr-reviewer-rules= | Design section 9.6 | Rules at the top of each round's context file. |
+| =omacs-mr-ask-for-forks= | =t= | Confirm creating or updating the worktree of a fork MR. |
+| =omacs-mr-config-patterns= | Design section 9.1 | omp configuration paths that trigger a confirmation if changed. |
+| =omacs-mr-max-parallel= | =4= | Concurrent glab calls and remote-reading Git processes. |
+| =omacs-mr-refresh-interval= | =300= | Seconds between refreshes while the list is visible; =nil= uses only =g=. |
+| =omacs-mr-request-timeout= | =30= | Seconds allowed for one glab call. |
+| =omacs-mr-diff-refs-timeout= | =30= | Seconds to wait for the MR's diff refs. |
+| =omacs-mr-side-by-side-width= | =160= | Columns of code area needed for document and code side by side. |
+| =omacs-mr-context-lines= | =3= | Code lines of context before a comment's position in the preview. |
+| =omacs-mr-context-max-bytes= | =200000= | Maximum size of a round's context file. |
+| =omacs-mr-display-function= | =nil= | Window lifecycle function; Doom sets it to use workspaces. |
+
+See [[file:../../../docs/review-gitlab.md][the review design]] for the
+default instruction texts, configuration patterns, and trust boundaries.
+
 * Configuration
 There are no =:tools omacs= flags. The module uses Doom's Emacs bindings
 (without Evil) and extends these modules when enabled:
@@ -250,3 +372,5 @@ requires =xvfb-run=, =rsync=, and =timeout= (or =gtimeout=).
 It caches Straight source repositories under =$XDG_CACHE_HOME/omacs/doom-test=
 (default: =~/.cache/omacs/doom-test=). Set =OMACS_DOOM_REPOS_CACHE= to use
 another repository cache directory. It never reuses a build or profile.
+Use =packages/omacs/test/doom/run mr= for GitLab review alone, including
+a workspace save and reload in a new Emacs and doctor with a glab stand-in.

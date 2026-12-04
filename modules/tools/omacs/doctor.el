@@ -65,3 +65,15 @@
             (`(warn . ,text) (warn! "%s" text))
             (`(error . ,text) (error! "%s" text)))))
     (error (warn! "Could not check the omacs scheduler: %s" (error-message-string err)))))
+
+(when (locate-library "omacs-mr")
+  (condition-case err
+      (progn
+        (require 'omacs-mr)
+        (dolist (finding (omacs-mr-doctor))
+          (pcase finding
+            (`(ok . ,text) (success! "%s" text))
+            (`(info . ,text) (print! (item "%s" text)))
+            (`(warn . ,text) (warn! "%s" text))
+            (`(error . ,text) (error! "%s" text)))))
+    (error (warn! "Could not check GitLab review: %s" (error-message-string err)))))

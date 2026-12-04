@@ -94,6 +94,29 @@ sources: the daemon keeps the options and the code it started with. The
 options are listed in
 [`modules/tools/omacs/README.org`](modules/tools/omacs/README.org).
 
+### GitLab merge request review
+
+Optional. Needs Git 2.42 or newer. Install `glab`, run `glab auth login`
+for GitLab 16.3 or newer,
+and use a token with `read_api` to list and read MRs or `api` to send
+comments. Keep local clones under `omacs-mr-repository-roots` and install
+the `review-agent` definition (or the configured agent) under
+`~/.omp/agent/agents/`. Run `doom sync` once for the new package files,
+restart Emacs, and check with `doom doctor` or `M-x omacs-mr-doctor`.
+
+`C-c j v` lists open MRs; `C-c j V` opens one by reference or URL. Each
+review gets a Doom workspace. Documents live in `~/src/org/reviews/`
+in this configuration; machine-local state lives in `~/.local/state/omacs-mr/`.
+If your clones are in a Syncthing folder, set `omacs-mr-worktree-directory`
+outside that folder to keep worktrees local.
+
+Review rounds use paid `omp` calls and can run the MR's code without a
+sandbox. On a small test MR, a first round with walkthroughs cost $1.00
+and a comment cost $0.07; real costs vary and idle cache refreshes can
+also cost money. Set `omacs-mr-max-cost` to cap the session's spend.
+See the [module README](modules/tools/omacs/README.org#gitlab-merge-request-review)
+for the list, document, editor and preview keys and all review options.
+
 ## Usage
 
 `C-c j c` opens the project's conversation (or hides it when pressed inside
@@ -113,6 +136,7 @@ make compile       # byte-compile with warnings as errors
 make lint          # package-lint and checkdoc
 make test-windows  # graphical tests under xvfb-run
 make test-doom     # the module inside a sandboxed Doom
+test/doom/run mr   # just the sandboxed GitLab review tests
 ```
 
 `test-windows` and `test-doom` need `xvfb-run`. `make test-live` and
