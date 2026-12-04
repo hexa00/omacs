@@ -61,6 +61,7 @@
 (require 'subr-x)
 
 (declare-function image-size "image.c" (spec &optional pixels frame))
+(declare-function image-flush "image.c" (spec &optional frame))
 (declare-function omacs-peek "omacs-files" ())
 (declare-function omacs-visit-here "omacs-files" ())
 (declare-function omacs-files-visit "omacs-files" (file &optional line))
