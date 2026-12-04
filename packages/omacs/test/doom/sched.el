@@ -44,15 +44,15 @@
   (should-not (featurep 'omacs-sched)))
 
 (defun omacs-doom-sched--store ()
-  "Return the store configured by the repository, inside the sandbox HOME."
+  "Return the package's default store, inside the sandbox HOME."
   (should (file-equal-p (expand-file-name "~")
                         (omacs-doom-sched--temp-name "../home")))
   (should (equal (expand-file-name omacs-sched-directory)
-                 (expand-file-name "~/src/org/sched-tasks/")))
+                 (expand-file-name "~/org/sched-tasks/")))
   (expand-file-name omacs-sched-directory))
 
 (defmacro omacs-doom-sched--with-store (&rest body)
-  "Run BODY with one manual task in the repository's configured store."
+  "Run BODY with one manual task in the default store."
   (declare (indent 0))
   `(let* ((store (omacs-doom-sched--store))
           (definition (expand-file-name "doom-guard.org" store)))

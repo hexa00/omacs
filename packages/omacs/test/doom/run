@@ -254,7 +254,7 @@ test_profile() {
 }
 
 test_sched_doctor() {
-    store=$sandbox/home/src/org/sched-tasks
+    store=$sandbox/home/org/sched-tasks
     doctor_log=$sandbox/doctor-sched.log
     unit=$sandbox/home/.config/systemd/user/omacs-sched.service
     [ ! -e "$store" ] && [ ! -e "$unit" ] ||

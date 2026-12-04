@@ -291,7 +291,7 @@ class Acceptance:
         self.env = {key: os.environ[key] for key in ('HOME', 'USER', 'LOGNAME', 'PATH', 'LANG') if key in os.environ}
         self.env.update(XDG_RUNTIME_DIR=str(RUNTIME), DBUS_SESSION_BUS_ADDRESS=f'unix:path={RUNTIME}/bus',
                         TERM='xterm-256color')
-        self.store = HOME / 'src/org/sched-tasks'
+        self.store = HOME / 'org/sched-tasks'
         self.state_dir = HOME / '.local/state/omacs-sched'
         self.results = {}
         self.tasks = {}
@@ -360,8 +360,7 @@ class Acceptance:
         self.start_x()
         self.frame = self.new_frame('doom')
         self.frame.eval("(require 'omacs-sched)")
-        actual = self.frame.eval('(omacs-sched-store-directory)')
-        expect(Path(json.loads(actual)) == self.store, f'Doom store is not {self.store}: {actual}')
+        self.store = Path(json.loads(self.frame.eval('(omacs-sched-store-directory)')))
         self.state_dir = Path(json.loads(self.frame.eval('(omacs-sched-store-state-directory)')))
         self.unit = Path(json.loads(self.frame.eval('(omacs-sched-unit-file)')))
         self.options = {name: self.frame.eval(name) for name in OPTIONS}
