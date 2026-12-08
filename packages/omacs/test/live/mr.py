@@ -26,6 +26,8 @@ import mr_fixture as fixture
 HERE = Path(__file__).resolve().parent
 PACKAGE = HERE.parents[1]
 REPO = HERE.parents[3]
+# Acceptance records are evidence: they go to a separate repository.
+EVIDENCE_REPO = os.environ.get('OMACS_EVIDENCE_REPO')
 DOOM = Path.home() / '.config/emacs'
 EMACS = os.environ.get('EMACS', 'emacs')
 CLIENT = os.environ.get('EMACSCLIENT', 'emacsclient')
@@ -1562,7 +1564,9 @@ def main():
             selected.update(DEPENDENCIES.get(number, ()))
             if not args.free:
                 selected.update(PAID_PRECONDITIONS.get(number, ()))
-    base = REPO / 'docs/review-gitlab-evidence/acceptance'
+    if not EVIDENCE_REPO or not Path(EVIDENCE_REPO).is_dir():
+        parser.exit(1, 'Set OMACS_EVIDENCE_REPO to an existing directory for the acceptance records.\n')
+    base = Path(EVIDENCE_REPO) / 'docs/review-gitlab-evidence/acceptance'
     base.mkdir(parents=True, exist_ok=True)
     evidence = Path(tempfile.mkdtemp(prefix=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-'), dir=base))
     print(f'Evidence: {evidence}', flush=True)
